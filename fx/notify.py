@@ -4,6 +4,7 @@ import os
 import requests
 
 from . import config
+from .risk import lot_size, round_lots
 
 
 def decimals(pair: str) -> int:
@@ -15,14 +16,17 @@ def decimals(pair: str) -> int:
 def format_alert(pair: str, info: dict) -> str:
     d = decimals(pair)
     side = "🟢 COMPRA" if info["signal"] == 1 else "🔴 VENTA"
+    acc = config.ACCOUNT
+    lots, risk_usd = lot_size(pair, info["entry"], info["sl"], acc["capital"], acc["risk_pct"])
     return (
         f"{side} {pair}\n"
         f"Entrada: {info['entry']:.{d}f}\n"
         f"Stop: {info['sl']:.{d}f}\n"
         f"Objetivo: {info['tp']:.{d}f}\n"
+        f"Lotaje sugerido: {max(round_lots(lots), 0.01):.2f} lotes (cuenta ${acc['capital']:,.0f}, riesgo {acc['risk_pct']:g}% = ${risk_usd:,.0f})\n"
         f"Tendencia: {info['trend']} | RSI {info['rsi']:.0f}\n"
         f"Vela {config.STRATEGY['timeframe']} cerrada: {info['time'][:16].replace('T', ' ')} UTC\n"
-        "Arriesga máximo 1% de tu cuenta. Revisa el gráfico antes de entrar."
+        "Revisa el precio actual en tu plataforma antes de entrar."
     )
 
 
