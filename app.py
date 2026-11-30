@@ -43,9 +43,16 @@ st.sidebar.caption(
 )
 
 st.title("📈 Señales Forex Swing")
+P = config.STRATEGY
+_desc = (
+    f"entra al terminar un retroceso (RSI {P['rsi_long']}/{P['rsi_short']})"
+    if P["family"] == "pullback"
+    else f"entra al romper el máximo/mínimo de {P['donchian']} velas"
+)
 st.caption(
-    "Estrategia: seguir la tendencia (EMA 50/200) y entrar al terminar un retroceso (RSI). "
-    "Velas de 4 horas. Stop 1.5 ATR, objetivo 3 ATR (riesgo:beneficio 1:2)."
+    f"Estrategia: sigue la tendencia (EMA {P['ema_fast']}/{P['ema_slow']}) y {_desc}. "
+    f"Velas de {P['timeframe']}. Stop {P['sl_atr']} ATR, objetivo {P['tp_r']}x el riesgo (1:{P['tp_r']:g}). "
+    "Incluye el spread del broker."
 )
 
 # ---------- Cargar todos los pares ----------
@@ -58,7 +65,7 @@ with st.spinner("Descargando precios..."):
             st.warning(f"{pair}: no se pudieron descargar datos ({exc})")
             continue
         data[pair] = df
-        trades = run_backtest(df)
+        trades = run_backtest(df, spread=config.SPREAD.get(pair, 0.0))
         s = stats(trades, risk_pct)
         results[pair] = (trades, s)
         info = latest_signal(df)
@@ -83,8 +90,8 @@ with tab1:
     if rows:
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
         st.caption(
-            "Factor beneficio > 1 = la estrategia ganó más de lo que perdió en ~2 años de datos. "
-            "Acierto de 35–50% es normal con riesgo:beneficio 1:2."
+            "Factor beneficio > 1 = la estrategia ganó más de lo que perdió en el historial probado. "
+            "Con riesgo:beneficio 1:2, un acierto de 35–50% es normal."
         )
     active = [(p, latest_signal(df)) for p, df in data.items() if latest_signal(df)["signal"] != 0]
     if active:
@@ -99,7 +106,7 @@ with tab1:
                 f"(arriesgas ${risk_usd:,.2f})"
             )
     else:
-        st.info("Sin señales nuevas en la última vela de 4h. Te llegará alerta a Telegram cuando haya una.")
+        st.info(f"Sin señales nuevas en la última vela de {P['timeframe']}. Te llegará alerta a Telegram cuando haya una.")
 
 # ---------- Prueba histórica ----------
 with tab2:
@@ -133,7 +140,7 @@ with tab2:
                     go.Scatter(x=df.index, y=df["ema_slow"], name="EMA 200", line=dict(width=1)),
                 ]
             )
-            fig2.update_layout(height=420, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=30, b=10), title=f"{pair} — velas de 4h")
+            fig2.update_layout(height=420, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=30, b=10), title=f"{pair} — velas de {P['timeframe']}")
             st.plotly_chart(fig2, use_container_width=True)
 
             with st.expander("Ver todas las operaciones"):
