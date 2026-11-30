@@ -21,12 +21,13 @@ def get_data(symbol: str) -> pd.DataFrame:
 
 
 def lot_size(pair: str, entry: float, sl: float, capital: float, risk_pct: float) -> tuple[float, float]:
-    """Lotes estándar (100,000 unidades) para arriesgar risk_pct del capital (cuenta en USD)."""
+    """Lotes estándar para arriesgar risk_pct del capital (cuenta en USD). Oro: 1 lote = 100 oz."""
     risk_usd = capital * risk_pct / 100
     dist = abs(entry - sl)
     usd_per_unit = dist if pair.endswith("/USD") else dist / entry
     units = risk_usd / usd_per_unit if usd_per_unit > 0 else 0
-    return units / 100_000, risk_usd
+    size = config.CONTRACT_SIZE.get(pair, config.DEFAULT_CONTRACT_SIZE)
+    return units / size, risk_usd
 
 
 # ---------- Barra lateral ----------
