@@ -7,7 +7,9 @@ import json
 import sys
 from pathlib import Path
 
-from fx import config
+import pandas as pd
+
+from fx import config, news
 from fx.backtest import open_trade
 from fx.data import drop_open_candle, load_pair
 from fx.notify import format_alert, send_telegram
@@ -28,6 +30,11 @@ def main() -> int:
     alerts = load_json(ALERTS_FILE, [])
     sent_keys = {(a["pair"], a["time"]) for a in alerts}
     status, errors = {}, 0
+    now = pd.Timestamp.now(tz="UTC")
+    use_news = news.enabled()
+    events = news.fetch_events() if use_news else None
+    print(f"Filtro de noticias: {'ACTIVADO' if use_news else 'desactivado'}"
+          + ("" if not use_news else f" ({'calendario no disponible' if events is None else str(len(events)) + ' noticias fuertes esta semana'})"))
 
     for pair, symbol in config.PAIRS.items():
         try:
@@ -47,8 +54,14 @@ def main() -> int:
         if info["signal"] != 0 and info["en_operacion"]:
             print(f"   {pair}: señal ignorada, ya hay una operación abierta")
         if info["signal"] != 0 and not info["en_operacion"] and (pair, info["time"]) not in sent_keys:
-            send_telegram(format_alert(pair, info))
-            alerts.append({"pair": pair, **info})
+            block = news.blocking(events, pair, now) if use_news else None
+            if block is not None and not block.empty:
+                print(f"   {pair}: señal bloqueada por noticia: {news.describe(block)}")
+                alerts.append({"pair": pair, **info, "bloqueada": news.describe(block)})
+            else:
+                note = news.describe(news.upcoming(events, pair, now)) if use_news else ""
+                send_telegram(format_alert(pair, info, note))
+                alerts.append({"pair": pair, **info})
             sent_keys.add((pair, info["time"]))
 
     ALERTS_FILE.parent.mkdir(exist_ok=True)
