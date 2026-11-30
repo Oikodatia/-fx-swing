@@ -12,21 +12,24 @@ PAIRS = {
 CONTRACT_SIZE = {"XAU/USD": 100}
 DEFAULT_CONTRACT_SIZE = 100_000
 
-# Temporalidad de la estrategia (swing): velas de 4 horas construidas desde velas de 1 hora
-BASE_INTERVAL = "1h"
-HISTORY_PERIOD = "730d"      # máximo que Yahoo da en 1h (~2 años)
-TIMEFRAME = "4h"
+# Spread típico de un broker minorista (en precio), se descuenta en cada operación
+SPREAD = {"EUR/USD": 0.00012, "GBP/USD": 0.00018, "USD/JPY": 0.018, "XAU/USD": 0.40}
 
-# Parámetros de la estrategia
-EMA_FAST = 50
-EMA_SLOW = 200
-RSI_LEN = 14
-RSI_LONG_TRIGGER = 40        # en tendencia alcista: RSI cruza hacia arriba de 40 (fin del retroceso)
-RSI_SHORT_TRIGGER = 60       # en tendencia bajista: RSI cruza hacia abajo de 60
-ATR_LEN = 14
-SL_ATR = 1.5                 # stop loss = 1.5 x ATR
-TP_ATR = 3.0                 # take profit = 3 x ATR  (relación riesgo:beneficio 1:2)
-MAX_BARS_IN_TRADE = 30       # cierre por tiempo (30 velas de 4h ≈ 5 días)
+# Estrategia activa (la elige el optimizador; ver optimize.py y data/optimizacion.md)
+STRATEGY = {
+    "timeframe": "4h",       # 1h, 4h o 1d
+    "family": "pullback",    # pullback: entra al terminar un retroceso | breakout: entra al romper máximos/mínimos
+    "ema_fast": 50,
+    "ema_slow": 200,
+    "rsi_len": 14,
+    "rsi_long": 40,          # pullback: compra cuando RSI cruza hacia arriba este nivel (en tendencia alcista)
+    "rsi_short": 60,         # pullback: vende cuando RSI cruza hacia abajo este nivel (en tendencia bajista)
+    "donchian": 20,          # breakout: velas para máximo/mínimo
+    "atr_len": 14,
+    "sl_atr": 1.5,           # stop = 1.5 x ATR
+    "tp_r": 2.0,             # objetivo = 2 x lo arriesgado (riesgo:beneficio 1:2)
+    "max_bars": 30,          # cierre por tiempo
+}
 
-# Costo aproximado por operación (spread), en múltiplos de ATR, para no inflar resultados
-COST_ATR = 0.05
+# Cuánta historia descargar según la temporalidad
+HISTORY = {"1h": ("1h", "730d"), "4h": ("1h", "730d"), "1d": ("1d", "10y")}
