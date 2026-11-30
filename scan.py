@@ -1,6 +1,6 @@
 """Escáner: lo ejecuta GitHub Actions cada hora.
 
-Revisa los pares, y si hay una señal nueva en la última vela de 4h cerrada,
+Revisa los pares, y si hay una señal nueva en la última vela cerrada,
 manda alerta a Telegram y la guarda en data/alerts.json (historial para la app).
 """
 import json
@@ -30,7 +30,9 @@ def main() -> int:
 
     for pair, symbol in config.PAIRS.items():
         try:
-            df = add_indicators(drop_open_candle(load_pair(symbol, period="120d")))
+            tf = config.STRATEGY["timeframe"]
+            period = {"1h": "60d", "4h": "120d", "1d": "2y"}[tf]
+            df = add_indicators(drop_open_candle(load_pair(symbol, period=period)))
             info = latest_signal(df)
         except Exception as exc:  # un par con error no detiene a los demás
             print(f"[error] {pair}: {exc}")
