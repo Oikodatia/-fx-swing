@@ -15,16 +15,17 @@ DEFAULT_CONTRACT_SIZE = 100_000
 # Spread típico de un broker minorista (en precio), se descuenta en cada operación
 SPREAD = {"EUR/USD": 0.00012, "GBP/USD": 0.00018, "USD/JPY": 0.018, "XAU/USD": 0.40}
 
-# Estrategia activa (la elige el optimizador; ver optimize.py y data/optimizacion.md)
+# Estrategia activa: elegida con optimize.py (ver data/optimizacion.md).
+# 4h breakout 55 velas, stop 1.5 ATR, 1:2 -> factor beneficio 1.45 dentro de muestra y 1.65 fuera de muestra
 STRATEGY = {
     "timeframe": "4h",       # 1h, 4h o 1d
-    "family": "pullback",    # pullback: entra al terminar un retroceso | breakout: entra al romper máximos/mínimos
+    "family": "breakout",    # pullback: entra al terminar un retroceso | breakout: entra al romper máximos/mínimos
     "ema_fast": 50,
     "ema_slow": 200,
     "rsi_len": 14,
     "rsi_long": 40,          # pullback: compra cuando RSI cruza hacia arriba este nivel (en tendencia alcista)
     "rsi_short": 60,         # pullback: vende cuando RSI cruza hacia abajo este nivel (en tendencia bajista)
-    "donchian": 20,          # breakout: velas para máximo/mínimo
+    "donchian": 55,          # breakout: velas para máximo/mínimo
     "atr_len": 14,
     "sl_atr": 1.5,           # stop = 1.5 x ATR
     "tp_r": 2.0,             # objetivo = 2 x lo arriesgado (riesgo:beneficio 1:2)
