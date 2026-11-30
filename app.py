@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from fx import config
-from fx.backtest import run_backtest, stats
+from fx.backtest import open_trade, run_backtest, stats
 from fx.data import drop_open_candle, load_pair
 from fx.notify import decimals
 from fx.risk import lot_size, round_lots
@@ -60,6 +60,9 @@ with st.spinner("Descargando precios..."):
         trades = run_backtest(df, spread=config.SPREAD.get(pair, 0.0))
         results[pair] = (trades, stats(trades, risk_pct))
         infos[pair] = latest_signal(df)
+        infos[pair]["abierta"] = open_trade(df)
+        if infos[pair]["abierta"] is not None:
+            infos[pair]["signal"] = 0  # ya hay operación abierta: no es señal nueva
 
 tab1, tab2, tab3, tab4 = st.tabs(["Panel", "Gráficas", "Prueba histórica", "Historial"])
 
@@ -93,6 +96,8 @@ with tab1:
                 "Precio": fmt(pair, info["close"]),
                 "Tendencia": info["trend"],
                 "Señal": {1: "🟢 COMPRA", -1: "🔴 VENTA"}.get(info["signal"], "—"),
+                "Operación abierta": (f"{info['abierta']['direccion']} desde {fmt(pair, info['abierta']['entrada'])}"
+                                      if info["abierta"] else "—"),
                 "Compra si rompe": fmt(pair, hi) if info["trend"] == "Alcista" else "—",
                 "Venta si rompe": fmt(pair, lo) if info["trend"] == "Bajista" else "—",
                 "Lotaje sugerido": lots_text(lots),
@@ -125,14 +130,22 @@ with tab2:
                     go.Scatter(x=lo.index, y=lo, name=f"Mín {P['donchian']} velas", line=dict(width=1, dash="dot", color="#dc2626")),
                 ]
             )
-            buys, sells = df[df["signal"] == 1], df[df["signal"] == -1]
-            fig.add_trace(go.Scatter(x=buys.index, y=buys["Low"] * 0.999, mode="markers", name="Compra",
-                                     marker=dict(symbol="triangle-up", size=11, color="#16a34a")))
-            fig.add_trace(go.Scatter(x=sells.index, y=sells["High"] * 1.001, mode="markers", name="Venta",
-                                     marker=dict(symbol="triangle-down", size=11, color="#dc2626")))
+            tr_all = run_backtest(df0, include_open=True)
+            tr = tr_all[tr_all["entrada_fecha"] >= df.index[0]] if not tr_all.empty else tr_all
+            for side, sym, col in (("Compra", "triangle-up", "#16a34a"), ("Venta", "triangle-down", "#dc2626")):
+                t = tr[tr["direccion"] == side] if not tr.empty else tr
+                if len(t):
+                    fig.add_trace(go.Scatter(x=t["entrada_fecha"], y=t["entrada"], mode="markers", name=f"Entrada {side.lower()}",
+                                             marker=dict(symbol=sym, size=12, color=col, line=dict(width=1, color="white"))))
             info = infos[pair]
+            lv = None
             if info["signal"] != 0:
-                for y, name, color in ((info["entry"], "Entrada", "#64748b"), (info["sl"], "Stop", "#dc2626"), (info["tp"], "Objetivo", "#16a34a")):
+                lv = (info["entry"], info["sl"], info["tp"])
+            elif info["abierta"]:
+                a = info["abierta"]
+                lv = (a["entrada"], a["stop"], a["objetivo"])
+            if lv:
+                for y, name, color in zip(lv, ("Entrada", "Stop", "Objetivo"), ("#64748b", "#dc2626", "#16a34a")):
                     fig.add_hline(y=y, line_dash="dash", line_color=color, annotation_text=f"{name} {fmt(pair, y)}")
             fig.update_layout(
                 height=460, xaxis_rangeslider_visible=False, margin=dict(l=5, r=5, t=30, b=5),
@@ -142,7 +155,7 @@ with tab2:
             fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
             st.plotly_chart(fig, use_container_width=True)
             st.caption(
-                f"Tendencia: {info['trend']}. Las flechas marcan las señales que dio la estrategia. "
+                f"Tendencia: {info['trend']}. Las flechas marcan dónde la estrategia abrió operaciones; las líneas discontinuas, la operación actual. "
                 "Las líneas punteadas son el máximo y mínimo de las últimas velas: romperlas a favor de la tendencia genera la señal."
             )
 
