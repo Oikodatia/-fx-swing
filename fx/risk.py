@@ -18,3 +18,21 @@ def lot_size(pair: str, entry: float, sl: float, capital: float, risk_pct: float
 def round_lots(lots: float) -> float:
     """Redondea hacia abajo al mínimo de 0.01 lotes que aceptan los brokers."""
     return max(0.0, int(lots * 100) / 100)
+
+
+def pnl_usd(pair: str, direction: int, entry: float, exit_price: float, lots: float) -> float:
+    """Ganancia (+) o pérdida (-) en dólares de cerrar en exit_price."""
+    units = lots * config.CONTRACT_SIZE.get(pair, config.DEFAULT_CONTRACT_SIZE)
+    diff = (exit_price - entry) * direction * units
+    return diff if pair.endswith("/USD") else diff / exit_price
+
+
+def trade_money(pair: str, direction: int, entry: float, sl: float, tp: float, capital: float, risk_pct: float) -> dict:
+    """Lotes a usar (mínimo 0.01) y cuánto se gana al objetivo / pierde al stop, en dólares."""
+    lots, _ = lot_size(pair, entry, sl, capital, risk_pct)
+    lots = max(round_lots(lots), 0.01)
+    return {
+        "lots": lots,
+        "gain_tp": pnl_usd(pair, direction, entry, tp, lots),
+        "loss_sl": pnl_usd(pair, direction, entry, sl, lots),
+    }
