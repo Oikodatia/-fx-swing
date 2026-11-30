@@ -56,8 +56,20 @@ c3, c4 = st.columns(2)
 news_on = c3.toggle("Filtro de noticias", value=True, help="Bloquea señales 1 h antes y 1 h después de noticias de alto impacto.")
 if c4.button("🔄 Actualizar precios"):
     get_raw.clear()
+lots_manual = st.number_input(
+    "Lotaje (0 = automático)", min_value=0.0, max_value=100.0, value=0.0, step=0.01, format="%.2f",
+    help="Escribe el lotaje que quieres usar y verás cuánto ganarías o perderías. Con 0, la app lo calcula con tu % de riesgo.",
+)
+lots_manual = lots_manual if lots_manual > 0 else None
 now = pd.Timestamp.now(tz="UTC")
 events = get_events() if news_on else None
+
+
+def money_line(m: dict) -> str:
+    pct = abs(m["loss_sl"]) / capital * 100
+    return (f"Lotaje: **{m['lots']:.2f}**{' (tuyo)' if lots_manual else ' (automático)'}  \n"
+            f"✅ Si llega al objetivo: **ganas ${m['gain_tp']:,.2f}** · "
+            f"❌ Si toca el stop: **pierdes ${abs(m['loss_sl']):,.2f}** ({pct:.1f}% de tu cuenta)")
 
 # ---------- Cargar datos ----------
 data, live, results, infos = {}, {}, {}, {}
@@ -89,12 +101,11 @@ with tab1:
     if active:
         st.subheader("Señales activas")
         for pair, info in active.items():
-            m = trade_money(pair, info["signal"], info["entry"], info["sl"], info["tp"], capital, risk_pct)
+            m = trade_money(pair, info["signal"], info["entry"], info["sl"], info["tp"], capital, risk_pct, lots_manual)
             side = "🟢 COMPRA" if info["signal"] == 1 else "🔴 VENTA"
             text = (
                 f"**{side} {pair}** — Entrada {fmt(pair, info['entry'])} · Stop {fmt(pair, info['sl'])} · "
-                f"Objetivo {fmt(pair, info['tp'])} · **Lotaje: {m['lots']:.2f}**  \n"
-                f"Si llega al objetivo: **+${m['gain_tp']:,.2f}** · Si toca el stop: **-${abs(m['loss_sl']):,.2f}**"
+                f"Objetivo {fmt(pair, info['tp'])}  \n" + money_line(m)
             )
             if info["bloqueo"]:
                 st.warning(f"{text}  \n⛔ Bloqueada por noticia: {info['bloqueo']}")
@@ -109,13 +120,13 @@ with tab1:
         for pair, info in opened.items():
             a = info["abierta"]
             d = 1 if a["direccion"] == "Compra" else -1
-            m = trade_money(pair, d, a["entrada"], a["stop"], a["objetivo"], capital, risk_pct)
+            m = trade_money(pair, d, a["entrada"], a["stop"], a["objetivo"], capital, risk_pct, lots_manual)
             now_pl = pnl_usd(pair, d, a["entrada"], info["precio_actual"], m["lots"])
             st.info(
                 f"**{a['direccion']} {pair}** desde {fmt(pair, a['entrada'])} · Stop {fmt(pair, a['stop'])} · "
-                f"Objetivo {fmt(pair, a['objetivo'])} · {m['lots']:.2f} lotes  \n"
-                f"Ahora ({fmt(pair, info['precio_actual'])}): **{'+' if now_pl >= 0 else '-'}${abs(now_pl):,.2f}** · "
-                f"Al objetivo: +${m['gain_tp']:,.2f} · Al stop: -${abs(m['loss_sl']):,.2f}"
+                f"Objetivo {fmt(pair, a['objetivo'])}  \n"
+                f"Ahora ({fmt(pair, info['precio_actual'])}) vas: **{'ganando' if now_pl >= 0 else 'perdiendo'} ${abs(now_pl):,.2f}**  \n"
+                + money_line(m)
             )
 
     if news_on:
