@@ -4,6 +4,7 @@ Revisa los pares, y si hay una señal nueva en la última vela cerrada,
 manda alerta a Telegram y la guarda en data/alerts.json (historial para la app).
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -27,6 +28,9 @@ def load_json(path: Path, default):
 
 
 def main() -> int:
+    if os.environ.get("PRUEBA", "").lower() == "true":
+        ok = send_telegram("✅ Prueba: las alertas de Señales Forex Swing llegan a este chat.")
+        print("Mensaje de prueba enviado" if ok else "No se pudo enviar el mensaje de prueba")
     alerts = load_json(ALERTS_FILE, [])
     sent_keys = {(a["pair"], a["time"]) for a in alerts}
     status, errors = {}, 0
