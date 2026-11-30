@@ -3,7 +3,7 @@
 Supuestos conservadores:
 - Se entra a la apertura de la vela siguiente a la señal.
 - Si en una misma vela se tocan stop y objetivo, se cuenta como pérdida.
-- Se descuenta un costo (spread) en cada operación.
+- Se descuenta el spread del broker en cada operación.
 - Resultados en "R": 1R = lo que arriesgas por operación.
 """
 import numpy as np
@@ -13,12 +13,12 @@ from . import config
 from .strategy import trade_levels
 
 
-def run_backtest(df: pd.DataFrame) -> pd.DataFrame:
+def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0) -> pd.DataFrame:
     """df con indicadores (add_indicators). Devuelve una fila por operación."""
+    p = {**config.STRATEGY, **(p or {})}
     o, h, l, c = (df[k].to_numpy() for k in ("Open", "High", "Low", "Close"))
     sig, atr_arr = df["signal"].to_numpy(), df["atr"].to_numpy()
     idx = df.index
-    cost_r = config.COST_ATR / config.SL_ATR
     trades = []
     i, n = 0, len(df)
 
@@ -28,10 +28,10 @@ def run_backtest(df: pd.DataFrame) -> pd.DataFrame:
             i += 1
             continue
         e = i + 1
-        lv = trade_levels(d, o[e], atr_arr[i])
+        lv = trade_levels(d, o[e], atr_arr[i], p)
         risk = abs(lv["entry"] - lv["sl"])
         exit_price, reason, j = None, None, e
-        last = min(n - 1, e + config.MAX_BARS_IN_TRADE - 1)
+        last = min(n - 1, e + p["max_bars"] - 1)
         for j in range(e, last + 1):
             hit_sl = l[j] <= lv["sl"] if d == 1 else h[j] >= lv["sl"]
             hit_tp = h[j] >= lv["tp"] if d == 1 else l[j] <= lv["tp"]
@@ -42,11 +42,11 @@ def run_backtest(df: pd.DataFrame) -> pd.DataFrame:
                 exit_price, reason = lv["tp"], "Objetivo"
                 break
         if exit_price is None:
-            if last == e + config.MAX_BARS_IN_TRADE - 1:
+            if last == e + p["max_bars"] - 1:
                 exit_price, reason = c[last], "Tiempo"
             else:
                 break  # operación aún abierta al final de los datos
-        r = (exit_price - lv["entry"]) * d / risk - cost_r
+        r = (exit_price - lv["entry"]) * d / risk - spread / risk
         trades.append(
             {
                 "entrada_fecha": idx[e],
