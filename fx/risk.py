@@ -27,10 +27,14 @@ def pnl_usd(pair: str, direction: int, entry: float, exit_price: float, lots: fl
     return diff if pair.endswith("/USD") else diff / exit_price
 
 
-def trade_money(pair: str, direction: int, entry: float, sl: float, tp: float, capital: float, risk_pct: float) -> dict:
-    """Lotes a usar (mínimo 0.01) y cuánto se gana al objetivo / pierde al stop, en dólares."""
-    lots, _ = lot_size(pair, entry, sl, capital, risk_pct)
-    lots = max(round_lots(lots), 0.01)
+def trade_money(pair: str, direction: int, entry: float, sl: float, tp: float, capital: float, risk_pct: float,
+                lots_override: float | None = None) -> dict:
+    """Lotes a usar (mínimo 0.01, o los que elija el usuario) y cuánto se gana al objetivo / pierde al stop."""
+    if lots_override:
+        lots = lots_override
+    else:
+        lots, _ = lot_size(pair, entry, sl, capital, risk_pct)
+        lots = max(round_lots(lots), 0.01)
     return {
         "lots": lots,
         "gain_tp": pnl_usd(pair, direction, entry, tp, lots),
