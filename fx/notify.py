@@ -5,6 +5,8 @@ import requests
 
 
 def decimals(pair: str) -> int:
+    if "XAU" in pair:
+        return 2
     return 3 if "JPY" in pair else 4 if "MXN" in pair else 5
 
 
