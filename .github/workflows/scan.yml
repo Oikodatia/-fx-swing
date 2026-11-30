@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "7 * * * 0-5"   # cada hora, de domingo a viernes (UTC)
   workflow_dispatch:         # botón para correrlo a mano
+    inputs:
+      prueba:
+        description: "Enviar mensaje de prueba a Telegram"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -31,6 +36,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           NEWS_FILTER: ${{ vars.NEWS_FILTER }}
+          PRUEBA: ${{ inputs.prueba }}
         run: python scan.py
 
       - name: Guardar historial de alertas
