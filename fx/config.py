@@ -12,6 +12,9 @@ PAIRS = {
 CONTRACT_SIZE = {"XAU/USD": 100}
 DEFAULT_CONTRACT_SIZE = 100_000
 
+# Cuenta para calcular el lotaje en las alertas de Telegram (la app web deja cambiarlo)
+ACCOUNT = {"capital": 1000.0, "risk_pct": 1.0}
+
 # Spread típico de un broker minorista (en precio), se descuenta en cada operación
 SPREAD = {"EUR/USD": 0.00012, "GBP/USD": 0.00018, "USD/JPY": 0.018, "XAU/USD": 0.40}
 
