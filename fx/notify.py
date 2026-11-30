@@ -3,6 +3,8 @@ import os
 
 import requests
 
+from . import config
+
 
 def decimals(pair: str) -> int:
     if "XAU" in pair:
@@ -19,7 +21,7 @@ def format_alert(pair: str, info: dict) -> str:
         f"Stop: {info['sl']:.{d}f}\n"
         f"Objetivo: {info['tp']:.{d}f}\n"
         f"Tendencia: {info['trend']} | RSI {info['rsi']:.0f}\n"
-        f"Vela 4h cerrada: {info['time'][:16].replace('T', ' ')} UTC\n"
+        f"Vela {config.STRATEGY['timeframe']} cerrada: {info['time'][:16].replace('T', ' ')} UTC\n"
         "Arriesga máximo 1% de tu cuenta. Revisa el gráfico antes de entrar."
     )
 
