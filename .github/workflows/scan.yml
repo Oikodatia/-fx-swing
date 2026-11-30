@@ -30,6 +30,7 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NEWS_FILTER: ${{ vars.NEWS_FILTER }}
         run: python scan.py
 
       - name: Guardar historial de alertas
