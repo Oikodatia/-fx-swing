@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from fx import config
+from fx.backtest import open_trade
 from fx.data import drop_open_candle, load_pair
 from fx.notify import format_alert, send_telegram
 from fx.strategy import add_indicators, latest_signal
@@ -41,7 +42,11 @@ def main() -> int:
         status[pair] = info
         print(f"{pair}: tendencia {info['trend']}, RSI {info['rsi']:.1f}, señal {info['signal']}")
 
-        if info["signal"] != 0 and (pair, info["time"]) not in sent_keys:
+        # igual que en la prueba histórica: no se abre otra operación si ya hay una abierta en el par
+        info["en_operacion"] = open_trade(df) is not None
+        if info["signal"] != 0 and info["en_operacion"]:
+            print(f"   {pair}: señal ignorada, ya hay una operación abierta")
+        if info["signal"] != 0 and not info["en_operacion"] and (pair, info["time"]) not in sent_keys:
             send_telegram(format_alert(pair, info))
             alerts.append({"pair": pair, **info})
             sent_keys.add((pair, info["time"]))
