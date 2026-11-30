@@ -13,8 +13,11 @@ from . import config
 from .strategy import trade_levels
 
 
-def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0) -> pd.DataFrame:
-    """df con indicadores (add_indicators). Devuelve una fila por operación."""
+def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0, include_open: bool = False) -> pd.DataFrame:
+    """df con indicadores (add_indicators). Devuelve una fila por operación.
+
+    include_open=True agrega la operación que sigue abierta al final de los datos (motivo "Abierta").
+    """
     p = {**config.STRATEGY, **(p or {})}
     o, h, l, c = (df[k].to_numpy() for k in ("Open", "High", "Low", "Close"))
     sig, atr_arr = df["signal"].to_numpy(), df["atr"].to_numpy()
@@ -44,8 +47,12 @@ def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0) -
         if exit_price is None:
             if last == e + p["max_bars"] - 1:
                 exit_price, reason = c[last], "Tiempo"
-            else:
-                break  # operación aún abierta al final de los datos
+            else:  # operación aún abierta al final de los datos
+                if include_open:
+                    trades.append({"entrada_fecha": idx[e], "salida_fecha": None, "direccion": "Compra" if d == 1 else "Venta",
+                                   "entrada": lv["entry"], "stop": lv["sl"], "objetivo": lv["tp"], "salida": None,
+                                   "motivo": "Abierta", "R": np.nan})
+                break
         r = (exit_price - lv["entry"]) * d / risk - spread / risk
         trades.append(
             {
@@ -62,6 +69,14 @@ def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0) -
         )
         i = j + 1
     return pd.DataFrame(trades)
+
+
+def open_trade(df: pd.DataFrame, p: dict | None = None) -> dict | None:
+    """Operación que seguiría abierta en la última vela (o None)."""
+    t = run_backtest(df, p, include_open=True)
+    if not t.empty and t.iloc[-1]["motivo"] == "Abierta":
+        return t.iloc[-1].to_dict()
+    return None
 
 
 def stats(trades: pd.DataFrame, risk_pct: float = 1.0) -> dict:
