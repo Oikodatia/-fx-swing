@@ -3,11 +3,14 @@
 # Pares a vigilar: nombre legible -> símbolo en Yahoo Finance
 PAIRS = {
     "EUR/USD": "EURUSD=X",
-    "GBP/USD": "GBPUSD=X",
+    "XAU/USD": "GC=F",       # oro: Yahoo no da el spot gratis; se usa el futuro del oro (difiere unos dólares del spot)
     "USD/JPY": "USDJPY=X",
-    "AUD/USD": "AUDUSD=X",
-    "USD/MXN": "USDMXN=X",
+    "GBP/USD": "GBPUSD=X",
 }
+
+# Tamaño de 1 lote estándar (unidades). El oro es distinto: 1 lote = 100 onzas.
+CONTRACT_SIZE = {"XAU/USD": 100}
+DEFAULT_CONTRACT_SIZE = 100_000
 
 # Temporalidad de la estrategia (swing): velas de 4 horas construidas desde velas de 1 hora
 BASE_INTERVAL = "1h"
