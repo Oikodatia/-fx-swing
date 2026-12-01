@@ -18,6 +18,17 @@ ACCOUNT = {"capital": 1000.0, "risk_pct": 1.0}
 # Spread típico de un broker minorista (en precio), se descuenta en cada operación
 SPREAD = {"EUR/USD": 0.00012, "GBP/USD": 0.00018, "USD/JPY": 0.018, "XAU/USD": 0.40}
 
+# Deslizamiento: el broker ejecuta un poco peor que el precio pedido (fracción extra del spread)
+SLIPPAGE_FACTOR = 0.5
+
+# Swap aproximado por noche (en precio), siempre como costo (conservador; varía por broker y dirección)
+SWAP_PER_DAY = {"EUR/USD": 0.00008, "GBP/USD": 0.00008, "USD/JPY": 0.010, "XAU/USD": 0.30}
+
+# Límite por correlación: todos los pares dependen del dólar.
+# Comprar EUR/USD, GBP/USD u oro = apostar contra el USD; comprar USD/JPY = apostar a favor del USD.
+USD_SIDE = {"EUR/USD": -1, "GBP/USD": -1, "XAU/USD": -1, "USD/JPY": 1}
+MAX_SAME_USD_SIDE = 2   # máximo de operaciones abiertas apostando en la misma dirección del dólar
+
 # Estrategia activa: elegida con optimize.py (ver data/optimizacion.md).
 # 4h breakout 55 velas, stop 1.5 ATR, 1:2 -> factor beneficio 1.45 dentro de muestra y 1.65 fuera de muestra
 STRATEGY = {
