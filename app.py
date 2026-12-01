@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from fx import config, news
+from fx import config, news, risk
 from fx.backtest import costs, open_trade, run_backtest, stats
 from fx.data import drop_open_candle, load_pair
 from fx.notify import decimals
@@ -85,6 +85,8 @@ def vista():
             except Exception as exc:
                 st.warning(f"{pair}: no se pudieron descargar datos ({exc})")
                 continue
+            if pair == "USD/JPY":
+                risk.set_usdjpy(float(raw["Close"].iloc[-1]))  # para pasar EUR/JPY a dólares
             df = add_indicators(drop_open_candle(raw))  # señales: solo velas cerradas
             data[pair] = df
             live[pair] = add_indicators(raw)  # gráficas: incluye la vela en formación
