@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from fx import config
-from fx.backtest import run_backtest
+from fx.backtest import costs, run_backtest
 from fx.data import download, resample_ohlc
 from fx.strategy import add_indicators
 
@@ -60,7 +60,7 @@ def main():
         for pair in config.PAIRS:
             df = add_indicators(data[(pair, v["timeframe"])], v)
             cut = df.index[int(len(df) * IS_FRACTION)]
-            tr = run_backtest(df, v, spread=config.SPREAD.get(pair, 0.0))
+            tr = run_backtest(df, v, **costs(pair))
             if tr.empty:
                 continue
             is_part = tr.loc[tr["entrada_fecha"] < cut, "R"]
