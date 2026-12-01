@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from fx import config, news
-from fx.backtest import open_trade, run_backtest, stats
+from fx.backtest import costs, open_trade, run_backtest, stats
 from fx.data import drop_open_candle, load_pair
 from fx.notify import decimals
 from fx.risk import lot_size, pnl_usd, round_lots, trade_money
@@ -87,7 +87,7 @@ def vista():
             df = add_indicators(drop_open_candle(raw))  # señales: solo velas cerradas
             data[pair] = df
             live[pair] = add_indicators(raw)  # gráficas: incluye la vela en formación
-            trades = run_backtest(df, spread=config.SPREAD.get(pair, 0.0))
+            trades = run_backtest(df, **costs(pair))
             results[pair] = (trades, stats(trades, risk_pct))
             infos[pair] = latest_signal(df)
             infos[pair]["abierta"] = open_trade(df)
@@ -97,7 +97,7 @@ def vista():
             infos[pair]["bloqueo"] = news.describe(news.blocking(events, pair, now)) if news_on else ""
             infos[pair]["proxima"] = news.describe(news.upcoming(events, pair, now)) if news_on else ""
 
-    tab1, tab2, tab3, tab4 = st.tabs(["Panel", "Gráficas", "Prueba histórica", "Historial"])
+    tab1, tab2, tab3, tab4 = st.tabs(["Panel", "Gráficas", "Prueba histórica", "Resultados"])
 
     # ---------- Panel ----------
     with tab1:
@@ -176,12 +176,15 @@ def vista():
 
     # ---------- Gráficas ----------
     with tab2:
+        periodos = {"3 días": 18, "1 semana": 36, "2 semanas": 72, "1 mes": 150}
+        periodo = st.radio("Periodo", list(periodos), index=1, horizontal=True, key="periodo")
+        nbars = periodos[periodo]
         pair_tabs = st.tabs(list(data.keys()))
         for ptab, (pair, df0) in zip(pair_tabs, live.items()):
             with ptab:
-                df = df0.tail(180)
-                hi = df0["High"].rolling(P["donchian"]).max().shift().tail(180)
-                lo = df0["Low"].rolling(P["donchian"]).min().shift().tail(180)
+                df = df0.tail(nbars)
+                hi = df0["High"].rolling(P["donchian"]).max().shift().tail(nbars)
+                lo = df0["Low"].rolling(P["donchian"]).min().shift().tail(nbars)
                 fig = go.Figure(
                     [
                         go.Candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name=pair, showlegend=False),
@@ -205,19 +208,28 @@ def vista():
                 elif info["abierta"]:
                     a = info["abierta"]
                     lv = (a["entrada"], a["stop"], a["objetivo"])
+                y_lo, y_hi = float(df["Low"].min()), float(df["High"].max())
                 if lv:
                     for y, name, color in zip(lv, ("Entrada", "Stop", "Objetivo"), ("#64748b", "#dc2626", "#16a34a")):
-                        fig.add_hline(y=y, line_dash="dash", line_color=color, annotation_text=f"{name} {fmt(pair, y)}")
+                        fig.add_hline(y=y, line_dash="dash", line_color=color, annotation_text=f"{name} {fmt(pair, y)}",
+                                      annotation_position="top left")
+                    y_lo, y_hi = min(y_lo, *lv), max(y_hi, *lv)
+                pad = (y_hi - y_lo) * 0.06
+                fig.update_yaxes(range=[y_lo - pad, y_hi + pad], fixedrange=True, side="right")
+                fig.update_xaxes(fixedrange=True)
                 fig.update_layout(
+                    dragmode=False,
                     height=460, xaxis_rangeslider_visible=False, margin=dict(l=5, r=5, t=30, b=5),
-                    title=f"{pair} — velas de {P['timeframe']} · precio {fmt(pair, infos[pair]['precio_actual'])} ({df.index[-1].tz_convert('America/Mexico_City'):%d/%m %H:%M} MX)",
+                    title=dict(text=f"{pair} · {fmt(pair, infos[pair]['precio_actual'])} · {df.index[-1].tz_convert('America/Mexico_City'):%d/%m %H:%M} MX", font=dict(size=14)),
                     legend=dict(orientation="h", y=-0.12),
                 )
                 fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, use_container_width=True, key=f"chart_{pair}",
+                                config={"displayModeBar": False, "scrollZoom": False, "doubleClick": False})
                 st.caption(
                     f"Tendencia: {info['trend']}. Las flechas marcan dónde la estrategia abrió operaciones; las líneas discontinuas, la operación actual. "
                     "Las líneas punteadas son el máximo y mínimo de las últimas velas: romperlas a favor de la tendencia genera la señal. "
+                    "Para ver más o menos velas usa el selector de Periodo (el zoom con los dedos está desactivado para que no se deforme). "
                     "La última vela se está formando; la app se actualiza sola cada 2 minutos y los precios llegan con unos minutos de retraso."
                 )
 
@@ -246,7 +258,7 @@ def vista():
                 with st.expander("Ver todas las operaciones"):
                     st.dataframe(trades.round(5), hide_index=True, use_container_width=True)
 
-    # ---------- Historial ----------
+    # ---------- Historial y resultados reales ----------
     with tab4:
         path = Path(__file__).parent / "data" / "alerts.json"
         try:
@@ -255,15 +267,44 @@ def vista():
             alerts = []
         if alerts:
             hist = pd.DataFrame(alerts)
-            if "bloqueada" not in hist:
-                hist["bloqueada"] = None
-            hist["estado"] = hist["bloqueada"].apply(lambda b: f"⛔ Bloqueada: {b}" if isinstance(b, str) and b else "✅ Enviada")
+            for col in ("bloqueada", "resultado", "R"):
+                if col not in hist:
+                    hist[col] = None
+            sent = hist[hist["bloqueada"].isna()]
+            closed = sent[sent["resultado"].notna()]
+            st.subheader("Resultados reales de las alertas")
+            if len(closed):
+                r = closed["R"].astype(float)
+                live_pf = round(r[r > 0].sum() / -r[r <= 0].sum(), 2) if (r <= 0).any() else None
+                all_bt = pd.concat([t["R"] for t, _ in results.values() if not t.empty])
+                bt_pf = round(all_bt[all_bt > 0].sum() / -all_bt[all_bt <= 0].sum(), 2)
+                k = st.columns(4)
+                k[0].metric("Operaciones cerradas", len(closed))
+                k[1].metric("Acierto real", f"{100 * (r > 0).mean():.0f}%", f"histórico {100 * (all_bt > 0).mean():.0f}%", delta_color="off")
+                k[2].metric("Factor beneficio real", live_pf if live_pf is not None else "—", f"histórico {bt_pf}", delta_color="off")
+                k[3].metric("Ganancia real", f"{r.sum():+.1f} R", f"≈ {r.sum() * risk_pct:+.1f}% de la cuenta", delta_color="off")
+                st.caption("Se necesitan al menos 30 operaciones para que la comparación con el histórico sea confiable.")
+            else:
+                st.info("Aún no se cierra ninguna alerta. Aquí verás el acierto y la ganancia reales conforme toquen stop u objetivo.")
+            n_open = len(sent) - len(closed)
+            if n_open:
+                st.caption(f"{n_open} alerta(s) siguen abiertas.")
+
+            def estado(row):
+                if isinstance(row["bloqueada"], str) and row["bloqueada"]:
+                    return f"⛔ Bloqueada ({row['bloqueada']})"
+                if isinstance(row["resultado"], str):
+                    icon = "✅" if float(row["R"]) > 0 else "❌"
+                    return f"{icon} {row['resultado']} ({float(row['R']):+.2f} R)"
+                return "⏳ Abierta"
+
+            hist["estado"] = hist.apply(estado, axis=1)
             hist = hist[["time", "pair", "signal", "entry", "sl", "tp", "estado"]]
             hist["signal"] = hist["signal"].map({1: "Compra", -1: "Venta"})
             hist.columns = ["Vela (UTC)", "Par", "Señal", "Entrada", "Stop", "Objetivo", "Estado"]
+            st.subheader("Historial de alertas")
             st.dataframe(hist.iloc[::-1], hide_index=True, use_container_width=True)
         else:
             st.info("Aún no hay alertas enviadas.")
-
 
 vista()
