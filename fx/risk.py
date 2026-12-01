@@ -1,6 +1,26 @@
 """Tamaño de posición (lotaje) para arriesgar un % fijo de la cuenta."""
 from . import config
 
+# Precio de USD/JPY para pasar a dólares pares como EUR/JPY (scan y app lo actualizan con el precio real)
+USDJPY_RATE = 150.0
+
+
+def set_usdjpy(rate: float) -> None:
+    global USDJPY_RATE
+    if rate and rate > 0:
+        USDJPY_RATE = float(rate)
+
+
+def usd_per_quote(pair: str, price: float) -> float:
+    """Dólares que vale 1 unidad de la moneda cotizada (la de la derecha del par)."""
+    if pair.endswith("/USD"):
+        return 1.0
+    if pair.startswith("USD/"):
+        return 1.0 / price
+    if pair.endswith("/JPY"):
+        return 1.0 / USDJPY_RATE
+    raise ValueError(f"No sé convertir {pair} a dólares")
+
 
 def lot_size(pair: str, entry: float, sl: float, capital: float, risk_pct: float) -> tuple[float, float]:
     """Lotes estándar para arriesgar risk_pct del capital (cuenta en USD). Oro: 1 lote = 100 oz.
@@ -9,7 +29,7 @@ def lot_size(pair: str, entry: float, sl: float, capital: float, risk_pct: float
     """
     risk_usd = capital * risk_pct / 100
     dist = abs(entry - sl)
-    usd_per_unit = dist if pair.endswith("/USD") else dist / entry
+    usd_per_unit = dist * usd_per_quote(pair, entry)
     units = risk_usd / usd_per_unit if usd_per_unit > 0 else 0
     size = config.CONTRACT_SIZE.get(pair, config.DEFAULT_CONTRACT_SIZE)
     return units / size, risk_usd
@@ -24,7 +44,7 @@ def pnl_usd(pair: str, direction: int, entry: float, exit_price: float, lots: fl
     """Ganancia (+) o pérdida (-) en dólares de cerrar en exit_price."""
     units = lots * config.CONTRACT_SIZE.get(pair, config.DEFAULT_CONTRACT_SIZE)
     diff = (exit_price - entry) * direction * units
-    return diff if pair.endswith("/USD") else diff / exit_price
+    return diff * usd_per_quote(pair, exit_price)
 
 
 def trade_money(pair: str, direction: int, entry: float, sl: float, tp: float, capital: float, risk_pct: float,
