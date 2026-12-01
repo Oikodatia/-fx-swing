@@ -1,4 +1,4 @@
-"""Agrega 2 años más de velas de 1h (antes de lo que ya tenemos) usando Dukascopy (gratis).
+"""Agrega 2 años más de velas de 1h (antes de lo que ya tenemos) usando HistData (gratis, copia en Hugging Face).
 
 Uso (lo corre el workflow "Agregar 2 años de historial"):
     python extend_history.py            # descarga y pega
@@ -6,12 +6,11 @@ Uso (lo corre el workflow "Agregar 2 años de historial"):
 
 Por cada par:
 1. Si no hay velas guardadas (par nuevo), primero baja los ~2 años de Yahoo.
-2. Baja de Dukascopy desde 2 años antes de la primera vela guardada hasta 45 días después
-   (esos 45 días se usan para empatar precios: el oro de Yahoo es futuro y Dukascopy es spot).
+2. Toma de HistData desde 2 años antes de la primera vela guardada hasta 45 días después
+   (esos 45 días se usan para empatar precios: el oro de Yahoo es futuro y HistData es spot).
 3. Pega solo las velas anteriores a lo que ya había y guarda en data/candles/.
 4. Corre la estrategia actual en toda la historia y compara los 2 años nuevos contra los que ya teníamos.
 """
-import subprocess
 import sys
 from pathlib import Path
 
@@ -23,37 +22,45 @@ from fx.data import resample_ohlc
 from fx.strategy import add_indicators
 
 DUKA = {"EUR/USD": "eurusd", "GBP/USD": "gbpusd", "USD/JPY": "usdjpy", "XAU/USD": "xauusd", "EUR/JPY": "eurjpy"}
+HD_URL = "https://huggingface.co/datasets/elthariel/histdata_fx_1m/resolve/main"
 YEARS_BACK = pd.Timedelta(days=730)
+START = pd.Timestamp("2022-02-14", tz="UTC")   # mismo inicio para todos (EUR/JPY incluido)
 OVERLAP = pd.Timedelta(days=45)
 ROOT = Path(__file__).resolve().parent
 REPORT = ROOT / "data" / "historia_extendida.md"
 
 
-def download_duka(inst: str, start: pd.Timestamp, end: pd.Timestamp, raw: Path) -> Path:
+def download_hd(inst: str, raw: Path) -> Path:
+    """Velas de 1 minuto de HistData (copia pública y gratis en Hugging Face)."""
+    import requests
     raw.mkdir(parents=True, exist_ok=True)
-    cmd = ["npx", "--yes", "dukascopy-node@latest", "-i", inst, "-from", f"{start:%Y-%m-%d}", "-to", f"{end:%Y-%m-%d}",
-           "-t", "h1", "-f", "csv", "-dir", str(raw), "-fn", inst, "-r", "3", "-bs", "10", "-bp", "500", "-s"]
+    path = raw / f"{inst}.parquet"
+    url = f"{HD_URL}/{inst}/ticks.parquet"
     for intento in range(3):
-        print("  ", " ".join(cmd), flush=True)
-        if subprocess.run(cmd).returncode == 0 and (raw / f"{inst}.csv").exists():
-            break
-        print(f"   reintento {intento + 1}")
-    return raw / f"{inst}.csv"
+        try:
+            print("   bajando", url, flush=True)
+            with requests.get(url, stream=True, timeout=120) as r:
+                r.raise_for_status()
+                with open(path, "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        f.write(chunk)
+            return path
+        except Exception as exc:
+            print(f"   reintento {intento + 1}: {exc}")
+    raise RuntimeError(f"no se pudo descargar {inst}")
 
 
-def read_duka(path: Path) -> pd.DataFrame:
-    df = pd.read_csv(path)
+def read_hd(path: Path, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+    df = pd.read_parquet(path)
     df.columns = [c.strip().lower() for c in df.columns]
-    ts = df["timestamp"]
-    idx = pd.to_datetime(ts, unit="ms", utc=True) if pd.api.types.is_numeric_dtype(ts) else pd.to_datetime(ts, utc=True)
-    out = pd.DataFrame({"Open": df["open"], "High": df["high"], "Low": df["low"], "Close": df["close"]})
-    out.index = idx
-    out = out.astype(float).dropna()
-    if out.empty or out.index[0].year < 2000:
-        raise RuntimeError(f"fechas raras en {path.name}: {out.index[:1].tolist()}")
-    # Dukascopy rellena fines de semana con velas planas: se quitan
-    flat = (out["High"] == out["Low"])
-    return out[~flat].sort_index()
+    ts = pd.to_datetime(df["ts"], utc=True)
+    df = df.set_index(ts)[["open", "high", "low", "close"]].astype(float).sort_index()
+    df = df[(df.index >= start) & (df.index < end)]
+    if df.empty:
+        raise RuntimeError(f"{path.name} no tiene datos entre {start:%Y-%m-%d} y {end:%Y-%m-%d}")
+    h1 = df.resample("1h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    h1.columns = ["Open", "High", "Low", "Close"]
+    return h1[h1["High"] > h1["Low"]]
 
 
 def extend_pair(pair: str, symbol: str, raw: Path, descargar: bool) -> dict:
@@ -64,10 +71,8 @@ def extend_pair(pair: str, symbol: str, raw: Path, descargar: bool) -> dict:
         stored = store.load_stored(symbol)
     first = stored.index[0]
     inst = DUKA[pair]
-    path = download_duka(inst, first - YEARS_BACK, first + OVERLAP, raw) if descargar else raw / f"{inst}.csv"
-    if not path.exists():
-        raise RuntimeError(f"no se pudo descargar {inst}")
-    duka = read_duka(path)
+    path = download_hd(inst, raw) if descargar else raw / f"{inst}.parquet"
+    duka = read_hd(path, min(first - YEARS_BACK, START), first + OVERLAP)
 
     # Empatar precios con lo que ya teníamos (diferencia típica en las horas que coinciden)
     common = duka.index.intersection(stored.index)
@@ -114,7 +119,7 @@ def main() -> int:
         except Exception as exc:
             print(f"   [error] {pair}: {exc}")
 
-    lines = ["# Historial extendido (+2 años con Dukascopy)", "",
+    lines = ["# Historial extendido (+2 años con HistData)", "",
              f"Estrategia actual sin cambios: {config.STRATEGY['timeframe']} {config.STRATEGY['family']}, "
              f"Donchian {config.STRATEGY['donchian']}, stop {config.STRATEGY['sl_atr']} ATR, 1:{config.STRATEGY['tp_r']}. "
              "Con spread, deslizamiento y swap.", "",
@@ -122,7 +127,6 @@ def main() -> int:
     for r in info:
         lines.append(f"| {r['par']} | {r['velas_nuevas']} | {r['desde']:%d/%m/%Y} | {r['ajuste_precio']:+.5f} |")
     lines += ["", "| Par | Periodo | Operaciones | Acierto | Factor beneficio | R total |", "|---|---|---|---|---|---|"]
-    tot_new, tot_old = [], []
     for pair, symbol in config.PAIRS.items():
         if pair not in cuts:
             continue
