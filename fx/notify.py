@@ -27,7 +27,7 @@ def format_alert(pair: str, info: dict, news_note: str = "") -> str:
         f"Si llega al objetivo: +${m['gain_tp']:,.2f} | Si toca el stop: -${abs(m['loss_sl']):,.2f}\n"
         f"Tendencia: {info['trend']} | RSI {info['rsi']:.0f}\n"
         f"Vela {config.STRATEGY['timeframe']} cerrada: {info['time'][:16].replace('T', ' ')} UTC\n"
-        + (f"⚠️ Noticia fuerte próxima: {news_note}\n" if news_note else "")
+        + (f"{news_note}\n" if news_note else "")
         + "Revisa el precio actual en tu plataforma antes de entrar."
     )
 
