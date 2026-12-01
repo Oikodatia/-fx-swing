@@ -16,16 +16,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -r requirements-scan.txt
+      - run: pip install -r requirements-scan.txt pyarrow
 
-      - name: Bajar 2 años más (Dukascopy) y pegarlos al historial
+      - name: Bajar 2 años más (HistData) y pegarlos al historial
         run: python extend_history.py raw
 
       - name: Guardar
