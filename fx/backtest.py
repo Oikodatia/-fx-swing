@@ -13,9 +13,19 @@ from . import config
 from .strategy import trade_levels
 
 
-def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0, include_open: bool = False) -> pd.DataFrame:
+def costs(pair: str) -> dict:
+    """Costos realistas del par: spread + deslizamiento y swap por noche."""
+    return {
+        "spread": config.SPREAD.get(pair, 0.0) * (1 + config.SLIPPAGE_FACTOR),
+        "swap_per_day": config.SWAP_PER_DAY.get(pair, 0.0),
+    }
+
+
+def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0, include_open: bool = False,
+                 swap_per_day: float = 0.0) -> pd.DataFrame:
     """df con indicadores (add_indicators). Devuelve una fila por operación.
 
+    Costos: spread (+deslizamiento) en cada operación y swap por cada noche abierta.
     include_open=True agrega la operación que sigue abierta al final de los datos (motivo "Abierta").
     """
     p = {**config.STRATEGY, **(p or {})}
@@ -53,7 +63,8 @@ def run_backtest(df: pd.DataFrame, p: dict | None = None, spread: float = 0.0, i
                                    "entrada": lv["entry"], "stop": lv["sl"], "objetivo": lv["tp"], "salida": None,
                                    "motivo": "Abierta", "R": np.nan})
                 break
-        r = (exit_price - lv["entry"]) * d / risk - spread / risk
+        nights = (idx[j] - idx[e]).total_seconds() / 86400
+        r = (exit_price - lv["entry"]) * d / risk - spread / risk - swap_per_day * nights / risk
         trades.append(
             {
                 "entrada_fecha": idx[e],
