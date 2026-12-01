@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from fx import config, news, store
+from fx import config, news, risk, store
 from fx.backtest import costs, open_trade
 from fx.data import drop_open_candle, load_pair
 from fx.notify import format_alert, send_telegram
@@ -94,6 +94,8 @@ def main() -> int:
             print(f"[error] {pair}: {exc}")
             errors += 1
             continue
+        if pair == "USD/JPY":
+            risk.set_usdjpy(float(df["Close"].iloc[-1]))  # para pasar EUR/JPY a dólares
         info = latest_signal(df)
         abierta = open_trade(df)
         info["en_operacion"] = abierta is not None
@@ -119,7 +121,7 @@ def main() -> int:
         if block is not None and not block.empty:
             record["bloqueada"] = f"noticia: {news.describe(block)}"
             print(f"   {pair}: señal bloqueada por noticia")
-        elif len(same) >= config.MAX_SAME_USD_SIDE:
+        elif side != 0 and len(same) >= config.MAX_SAME_USD_SIDE:
             record["bloqueada"] = f"correlación: ya hay {len(same)} operaciones con la misma apuesta al dólar ({', '.join(same)})"
             print(f"   {pair}: señal bloqueada por correlación con {same}")
         else:
