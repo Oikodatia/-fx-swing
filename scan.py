@@ -1,7 +1,9 @@
-"""Escáner: lo ejecuta GitHub Actions cada hora.
+"""Escáner: lo ejecuta GitHub Actions (cada 15 minutos vía cron-job.org).
 
-Revisa los pares, y si hay una señal nueva en la última vela cerrada,
-manda alerta a Telegram y la guarda en data/alerts.json (historial para la app).
+1. Revisa los pares y, si hay una señal nueva en la última vela cerrada, manda alerta a Telegram.
+2. Filtros: noticias fuertes y límite por correlación (misma apuesta contra/a favor del dólar).
+3. Sigue cada alerta enviada hasta que toca stop u objetivo y guarda el resultado real
+   en data/alerts.json (para comparar contra la prueba histórica en la app).
 """
 import json
 import os
@@ -11,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 
 from fx import config, news
-from fx.backtest import open_trade
+from fx.backtest import costs, open_trade
 from fx.data import drop_open_candle, load_pair
 from fx.notify import format_alert, send_telegram
 from fx.strategy import add_indicators, latest_signal
@@ -27,50 +29,117 @@ def load_json(path: Path, default):
         return default
 
 
+def usd_side(pair: str, direction: int) -> int:
+    """+1 = apuesta a favor del dólar, -1 = en contra."""
+    return config.USD_SIDE.get(pair, 0) * direction
+
+
+def evaluate_alert(df: pd.DataFrame, a: dict, pair: str) -> dict | None:
+    """Resultado real de una alerta enviada (None si sigue abierta)."""
+    tf = pd.Timedelta(config.STRATEGY["timeframe"])
+    entry_time = pd.Timestamp(a["time"]) + tf  # se entra al abrir la vela siguiente a la señal
+    after = df[df.index >= entry_time]
+    d, entry, sl, tp = a["signal"], a["entry"], a["sl"], a["tp"]
+    risk = abs(entry - sl)
+    if risk <= 0:
+        return None
+    exit_price = reason = exit_time = None
+    for k, (ts, row) in enumerate(after.iterrows()):
+        if k >= config.STRATEGY["max_bars"]:
+            exit_price, reason, exit_time = after["Close"].iloc[k - 1], "Tiempo", after.index[k - 1] + tf
+            break
+        hit_sl = row["Low"] <= sl if d == 1 else row["High"] >= sl
+        hit_tp = row["High"] >= tp if d == 1 else row["Low"] <= tp
+        if hit_sl:
+            exit_price, reason, exit_time = sl, "Stop", ts + tf
+            break
+        if hit_tp:
+            exit_price, reason, exit_time = tp, "Objetivo", ts + tf
+            break
+    if exit_price is None:
+        return None
+    c = costs(pair)
+    nights = (exit_time - entry_time).total_seconds() / 86400
+    r = (exit_price - entry) * d / risk - c["spread"] / risk - c["swap_per_day"] * nights / risk
+    return {"resultado": reason, "R": round(float(r), 3), "cerrada": exit_time.isoformat()}
+
+
 def main() -> int:
     if os.environ.get("PRUEBA", "").lower() == "true":
         ok = send_telegram("✅ Prueba: las alertas de Señales Forex Swing llegan a este chat.")
         print("Mensaje de prueba enviado" if ok else "No se pudo enviar el mensaje de prueba")
     alerts = load_json(ALERTS_FILE, [])
     sent_keys = {(a["pair"], a["time"]) for a in alerts}
-    status, errors = {}, 0
     now = pd.Timestamp.now(tz="UTC")
     use_news = news.enabled()
     events = news.fetch_events() if use_news else None
     print(f"Filtro de noticias: {'ACTIVADO' if use_news else 'desactivado'}"
           + ("" if not use_news else f" ({'calendario no disponible' if events is None else str(len(events)) + ' noticias fuertes esta semana'})"))
 
+    # 1) Datos y estado de cada par
+    frames, status, errors = {}, {}, 0
+    tf = config.STRATEGY["timeframe"]
+    period = {"1h": "60d", "4h": "120d", "1d": "2y"}[tf]
     for pair, symbol in config.PAIRS.items():
         try:
-            tf = config.STRATEGY["timeframe"]
-            period = {"1h": "60d", "4h": "120d", "1d": "2y"}[tf]
             df = add_indicators(drop_open_candle(load_pair(symbol, period=period)))
-            info = latest_signal(df)
         except Exception as exc:  # un par con error no detiene a los demás
             print(f"[error] {pair}: {exc}")
             errors += 1
             continue
+        info = latest_signal(df)
+        abierta = open_trade(df)
+        info["en_operacion"] = abierta is not None
+        frames[pair] = df
         status[pair] = info
-        print(f"{pair}: tendencia {info['trend']}, RSI {info['rsi']:.1f}, señal {info['signal']}")
+        status[pair]["_abierta_dir"] = (1 if abierta["direccion"] == "Compra" else -1) if abierta else 0
+        print(f"{pair}: tendencia {info['trend']}, RSI {info['rsi']:.1f}, señal {info['signal']}, operación abierta: {info['en_operacion']}")
 
-        # igual que en la prueba histórica: no se abre otra operación si ya hay una abierta en el par
-        info["en_operacion"] = open_trade(df) is not None
-        if info["signal"] != 0 and info["en_operacion"]:
-            print(f"   {pair}: señal ignorada, ya hay una operación abierta")
-        if info["signal"] != 0 and not info["en_operacion"] and (pair, info["time"]) not in sent_keys:
-            block = news.blocking(events, pair, now) if use_news else None
-            if block is not None and not block.empty:
-                print(f"   {pair}: señal bloqueada por noticia: {news.describe(block)}")
-                alerts.append({"pair": pair, **info, "bloqueada": news.describe(block)})
-            else:
-                note = news.describe(news.upcoming(events, pair, now)) if use_news else ""
-                send_telegram(format_alert(pair, info, note))
-                alerts.append({"pair": pair, **info})
-            sent_keys.add((pair, info["time"]))
+    # operaciones abiertas por lado del dólar (para el límite por correlación)
+    open_sides = {p: usd_side(p, s["_abierta_dir"]) for p, s in status.items() if s["_abierta_dir"]}
+
+    # 2) Señales nuevas
+    for pair, info in status.items():
+        if info["signal"] == 0 or (pair, info["time"]) in sent_keys:
+            continue
+        if info["en_operacion"]:
+            print(f"   {pair}: señal ignorada, ya hay una operación abierta en el par")
+            continue
+        side = usd_side(pair, info["signal"])
+        same = [p for p, s in open_sides.items() if s == side and p != pair]
+        block = news.blocking(events, pair, now) if use_news else None
+        record = {"pair": pair, **{k: v for k, v in info.items() if not k.startswith("_")}}
+        if block is not None and not block.empty:
+            record["bloqueada"] = f"noticia: {news.describe(block)}"
+            print(f"   {pair}: señal bloqueada por noticia")
+        elif len(same) >= config.MAX_SAME_USD_SIDE:
+            record["bloqueada"] = f"correlación: ya hay {len(same)} operaciones con la misma apuesta al dólar ({', '.join(same)})"
+            print(f"   {pair}: señal bloqueada por correlación con {same}")
+        else:
+            notes = []
+            if use_news:
+                up = news.describe(news.upcoming(events, pair, now))
+                if up:
+                    notes.append(f"⚠️ Noticia fuerte próxima: {up}")
+            if same:
+                notes.append(f"⚠️ Correlacionada con {', '.join(same)} (misma apuesta al dólar): considera usar la mitad del lotaje")
+            send_telegram(format_alert(pair, info, "\n".join(notes)))
+            open_sides[pair] = side
+        alerts.append(record)
+        sent_keys.add((pair, info["time"]))
+
+    # 3) Resultados reales de alertas enviadas
+    for a in alerts:
+        if a.get("bloqueada") or a.get("resultado") or a["pair"] not in frames:
+            continue
+        res = evaluate_alert(frames[a["pair"]], a, a["pair"])
+        if res:
+            a.update(res)
+            print(f"   Resultado {a['pair']} {a['time'][:16]}: {res['resultado']} ({res['R']:+.2f} R)")
 
     ALERTS_FILE.parent.mkdir(exist_ok=True)
     ALERTS_FILE.write_text(json.dumps(alerts[-500:], indent=2))
-    STATUS_FILE.write_text(json.dumps(status, indent=2))
+    STATUS_FILE.write_text(json.dumps({p: {k: v for k, v in s.items() if not k.startswith("_")} for p, s in status.items()}, indent=2))
     return 1 if errors == len(config.PAIRS) else 0
 
 
