@@ -1,9 +1,12 @@
 """Escáner: lo ejecuta GitHub Actions (cada 15 minutos vía cron-job.org).
 
+0. Guarda las velas de 1h en data/candles (historial que crece con el tiempo).
+
 1. Revisa los pares y, si hay una señal nueva en la última vela cerrada, manda alerta a Telegram.
 2. Filtros: noticias fuertes y límite por correlación (misma apuesta contra/a favor del dólar).
 3. Sigue cada alerta enviada hasta que toca stop u objetivo y guarda el resultado real
    en data/alerts.json (para comparar contra la prueba histórica en la app).
+4. Una vez al mes corre review.py y manda el resumen a Telegram.
 """
 import json
 import os
@@ -12,7 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from fx import config, news
+from fx import config, news, store
 from fx.backtest import costs, open_trade
 from fx.data import drop_open_candle, load_pair
 from fx.notify import format_alert, send_telegram
@@ -68,6 +71,10 @@ def main() -> int:
     if os.environ.get("PRUEBA", "").lower() == "true":
         ok = send_telegram("✅ Prueba: las alertas de Señales Forex Swing llegan a este chat.")
         print("Mensaje de prueba enviado" if ok else "No se pudo enviar el mensaje de prueba")
+    # Guardar velas para ir acumulando historial (1 vez al día por par)
+    saved = store.update_all()
+    print("Velas guardadas: " + ", ".join(f"{p} {n}" for p, n in saved.items()))
+
     alerts = load_json(ALERTS_FILE, [])
     sent_keys = {(a["pair"], a["time"]) for a in alerts}
     now = pd.Timestamp.now(tz="UTC")
@@ -140,6 +147,14 @@ def main() -> int:
     ALERTS_FILE.parent.mkdir(exist_ok=True)
     ALERTS_FILE.write_text(json.dumps(alerts[-500:], indent=2))
     STATUS_FILE.write_text(json.dumps({p: {k: v for k, v in s.items() if not k.startswith("_")} for p, s in status.items()}, indent=2))
+
+    # 4) Revisión mensual automática (o forzada con REVISION=true)
+    import review
+    if os.environ.get("REVISION", "").lower() == "true" or review.is_due(now):
+        try:
+            review.main()
+        except Exception as exc:
+            print(f"[aviso] La revisión mensual falló: {exc}")
     return 1 if errors == len(config.PAIRS) else 0
 
 
