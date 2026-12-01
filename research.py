@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from fx import config
-from fx.backtest import run_backtest
+from fx.backtest import costs, run_backtest
 from fx.data import download, resample_ohlc
 from fx.strategy import add_indicators
 
@@ -108,13 +108,13 @@ def walk_forward(data4h: dict) -> pd.DataFrame:
     for k, v in enumerate(wf_grid()):
         parts = []
         for pair, df in data4h.items():
-            t = run_backtest(add_indicators(df, v), v, spread=config.SPREAD.get(pair, 0.0))
+            t = run_backtest(add_indicators(df, v), v, **costs(pair))
             if not t.empty:
                 parts.append(t[["entrada_fecha", "R"]])
         trades[k] = (v, pd.concat(parts).sort_values("entrada_fecha") if parts else pd.DataFrame(columns=["entrada_fecha", "R"]))
     active = []
     for pair, df in data4h.items():
-        t = run_backtest(add_indicators(df, P), P, spread=config.SPREAD.get(pair, 0.0))
+        t = run_backtest(add_indicators(df, P), P, **costs(pair))
         active.append(t[["entrada_fecha", "R"]])
     active = pd.concat(active).sort_values("entrada_fecha")
 
@@ -159,7 +159,7 @@ def build_dataset(data: dict) -> pd.DataFrame:
         df = add_indicators(df0, P)
         hi = df["High"].rolling(P["donchian"]).max().shift()
         lo = df["Low"].rolling(P["donchian"]).min().shift()
-        t = run_backtest(df, P, spread=config.SPREAD.get(pair, 0.0))
+        t = run_backtest(df, P, **costs(pair))
         for _, tr in t.iterrows():
             i = df.index.get_loc(tr["entrada_fecha"]) - 1  # vela de la señal
             row = df.iloc[i]
@@ -230,7 +230,7 @@ def main():
     data = load_data(P["timeframe"])
     all_r = []
     for pair, df in data.items():
-        t = run_backtest(add_indicators(df, P), P, spread=config.SPREAD.get(pair, 0.0))
+        t = run_backtest(add_indicators(df, P), P, **costs(pair))
         all_r.append(t[["entrada_fecha", "R"]])
     r_df = pd.concat(all_r).sort_values("entrada_fecha")
     r = r_df["R"].to_numpy()
