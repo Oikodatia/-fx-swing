@@ -19,6 +19,7 @@ CURRENCIES = {
     "GBP/USD": {"GBP", "USD"},
     "USD/JPY": {"USD", "JPY"},
     "XAU/USD": {"USD"},
+    "EUR/JPY": {"EUR", "JPY"},
 }
 
 
