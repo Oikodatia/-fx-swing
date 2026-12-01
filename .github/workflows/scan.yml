@@ -9,6 +9,10 @@ on:
         description: "Enviar mensaje de prueba a Telegram"
         type: boolean
         default: false
+      revision:
+        description: "Correr la revisión mensual ahora"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,7 +24,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -37,6 +41,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           NEWS_FILTER: ${{ vars.NEWS_FILTER }}
           PRUEBA: ${{ inputs.prueba }}
+          REVISION: ${{ inputs.revision }}
         run: python scan.py
 
       - name: Guardar historial de alertas
