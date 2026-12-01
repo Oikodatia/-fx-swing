@@ -1,0 +1,38 @@
+name: Agregar 2 años de historial
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scan
+  cancel-in-progress: false
+
+jobs:
+  extend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-scan.txt
+
+      - name: Bajar 2 años más (Dukascopy) y pegarlos al historial
+        run: python extend_history.py raw
+
+      - name: Guardar
+        run: |
+          git config user.name "escaner-bot"
+          git config user.email "escaner-bot@users.noreply.github.com"
+          git add data/candles data/historia_extendida.md
+          git diff --cached --quiet || git commit -m "Historial: +2 años y EUR/JPY"
+          git pull --rebase -X theirs || { git rebase --abort; exit 1; }
+          git push
