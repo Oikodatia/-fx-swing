@@ -75,6 +75,7 @@ def money_line(m: dict) -> str:
 def vista():
     """Se vuelve a dibujar sola cada 2 minutos con precios nuevos."""
     now = pd.Timestamp.now(tz="UTC")
+    st.caption(f"🕒 Actualizado a las {now.tz_convert('America/Mexico_City'):%H:%M:%S} (hora MX) · se actualiza solo cada 2 minutos")
     # ---------- Cargar datos ----------
     data, live, results, infos = {}, {}, {}, {}
     with st.spinner("Descargando precios..."):
