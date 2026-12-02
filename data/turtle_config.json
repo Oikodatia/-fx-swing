@@ -1,0 +1,9 @@
+{
+  "activa": false,
+  "timeframe": "1d",
+  "lookback": 20,
+  "min_age": 4,
+  "confirm": false,
+  "tp_r": 2.0,
+  "max_bars": 10
+}
