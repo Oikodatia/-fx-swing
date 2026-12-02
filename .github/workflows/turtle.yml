@@ -1,0 +1,32 @@
+name: Validar Turtle Soup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scan
+  cancel-in-progress: false
+
+jobs:
+  turtle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-scan.txt
+      - run: python turtle_research.py
+      - name: Guardar resultados
+        run: |
+          git config user.name "escaner-bot"
+          git config user.email "escaner-bot@users.noreply.github.com"
+          git add data/turtle.md data/turtle_config.json
+          git diff --cached --quiet || git commit -m "Validación Turtle Soup"
+          git pull --rebase -X theirs || { git rebase --abort; exit 1; }
+          git push
