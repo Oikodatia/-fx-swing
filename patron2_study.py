@@ -53,6 +53,7 @@ def hd_1m(inst: str, raw: Path) -> pd.DataFrame:
     df.columns = [c.lower() for c in df.columns]
     df.index = pd.to_datetime(df["ts"], utc=True)
     df = df[["open", "high", "low", "close"]].astype(float).sort_index()
+    df = df[~df.index.duplicated(keep="last")]  # HistData trae algunos minutos repetidos (cambios de horario)
     return df[df.index >= START - pd.Timedelta(days=90)]
 
 
@@ -92,7 +93,9 @@ def small_tf(m1: pd.DataFrame, tf: str, at: pd.DatetimeIndex, step: str) -> pd.D
         "rango": (h - l) / a,
     }, index=x.index)
     f.index = f.index + pd.Timedelta(step)  # disponible al cierre de esa vela
-    return f.reindex(at, method="ffill")
+    f = f[~f.index.duplicated(keep="last")]
+    out = pd.merge_asof(pd.DataFrame({"t": at}), f.rename_axis("t").reset_index(), on="t")  # 'at' ya viene ordenado
+    return out.drop(columns="t").set_index(at)
 
 
 def features_and_labels(pair: str, m1: pd.DataFrame, tf: str) -> pd.DataFrame:
