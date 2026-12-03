@@ -66,13 +66,19 @@ def indicators(df: pd.DataFrame, slow: int) -> pd.DataFrame:
     return d
 
 
-def signals(d: pd.DataFrame, zone: float, session: bool) -> np.ndarray:
+def signals(d: pd.DataFrame, zone, session: bool, trend: bool = True) -> np.ndarray:
+    """Cruce del estocástico: %K cruza hacia arriba a %D = compra; hacia abajo = venta.
+    zone=None: cruce en cualquier nivel. trend=True: además exige EMAs alineadas."""
     k, dd = d["k"], d["d"]
-    cross_dn = (k < dd) & (k.shift() >= dd.shift()) & (k.shift().rolling(3).max() >= zone)
-    cross_up = (k > dd) & (k.shift() <= dd.shift()) & (k.shift().rolling(3).min() <= 100 - zone)
-    bear = (d["ef"] < d["em"]) & (d["em"] < d["es"]) & (d["close"] < d["es"])
-    bull = (d["ef"] > d["em"]) & (d["em"] > d["es"]) & (d["close"] > d["es"])
-    sig = np.where(bear & cross_dn, -1, np.where(bull & cross_up, 1, 0))
+    cross_dn = (k < dd) & (k.shift() >= dd.shift())
+    cross_up = (k > dd) & (k.shift() <= dd.shift())
+    if zone is not None:
+        cross_dn &= k.shift().rolling(3).max() >= zone
+        cross_up &= k.shift().rolling(3).min() <= 100 - zone
+    if trend:
+        cross_dn &= (d["ef"] < d["em"]) & (d["em"] < d["es"]) & (d["close"] < d["es"])
+        cross_up &= (d["ef"] > d["em"]) & (d["em"] > d["es"]) & (d["close"] > d["es"])
+    sig = np.where(cross_dn, -1, np.where(cross_up, 1, 0))
     if session:  # solo Londres y Nueva York (07:00-17:00 UTC)
         h = d.index.hour
         sig = np.where((h >= 7) & (h < 17), sig, 0)
@@ -126,24 +132,24 @@ def main() -> int:
         print(pair, len(m1), "velas 1m", m1.index[0].date(), "a", m1.index[-1].date(), flush=True)
         del m1
 
-    grid = list(itertools.product(("5min", "15min"), (50,), (80, 70), ((5, 5), (10, 10), (10, 5), (5, 10)), (False, True)))
+    grid = list(itertools.product(("5min", "15min"), (50,), (80, 70, None), ((5, 5), (10, 10), (10, 5), (5, 10)), (False, True), (True, False)))
     cache, results = {}, []
-    for tf, slow, zone, (tp, sl), sess in grid:
+    for tf, slow, zone, (tp, sl), sess, trend in grid:
         rows = []
         for pair in PAIRS:
             key = (pair, tf, slow)
             if key not in cache:
                 cache[key] = indicators(data[pair][tf], slow)
             d = cache[key]
-            t = backtest(d, signals(d, zone, sess), PIP[pair], tp, sl, COST_PIPS[pair])
+            t = backtest(d, signals(d, zone, sess, trend), PIP[pair], tp, sl, COST_PIPS[pair])
             t["pair"] = pair
             rows.append(t)
         t = pd.concat(rows, ignore_index=True)
         ins, oos = t[t["t"] < SPLIT], t[t["t"] >= SPLIT]
-        results.append({"tf": tf, "slow": slow, "zone": zone, "tp": tp, "sl": sl, "sess": sess, "t": t,
+        results.append({"tf": tf, "slow": slow, "zone": zone, "tp": tp, "sl": sl, "sess": sess, "trend": trend, "t": t,
                         "is": summ(ins["pips"]), "oos": summ(oos["pips"])})
         r = results[-1]
-        print(tf, slow, zone, tp, sl, sess, "IS", r["is"], "OOS", r["oos"], flush=True)
+        print(tf, slow, zone, tp, sl, sess, trend, "IS", r["is"], "OOS", r["oos"], flush=True)
 
     elig = [r for r in results if r["is"]["n"] >= 300]
     best = max(elig or results, key=lambda r: r["is"]["tot"])
@@ -157,11 +163,14 @@ def main() -> int:
     n_pos_oos = sum(r["oos"]["avg"] > 0 for r in results)
     days = max((oos["t"].max() - oos["t"].min()).days, 1) if len(oos) else 1
 
+    zone_txt = "en cualquier nivel" if best["zone"] is None else f"desde zona {best['zone']}/{100 - best['zone']}"
     L = ["# MALETA (scalping 5 y 15 min): prueba con datos reales", "",
          f"Datos de 1 minuto 2022–2024, {len(PAIRS)} pares, costos de cuenta estándar "
          f"(EUR/USD {COST_PIPS['EUR/USD']} pips por operación). {len(grid)} variantes probadas.", "",
          "## Mejor variante (elegida solo con 2022–2023)",
-         f"**{best['tf']}**, EMAs {EMA_FAST}/{EMA_MID}/{best['slow']}, estocástico 14-3-3 zona {best['zone']}/{100 - best['zone']}, "
+         f"**{best['tf']}**, cruce del estocástico 14-3-3 "
+         f"{zone_txt}, "
+         f"{'con' if best['trend'] else 'sin'} filtro de EMAs {EMA_FAST}/{EMA_MID}/{best['slow']}, "
          f"objetivo {best['tp']} pips, stop {best['sl']} pips, {'solo Londres/NY' if best['sess'] else 'todo el día'}.", "",
          "| Periodo | Operaciones | Acierto | Pips promedio (con costos) | Factor beneficio | Pips totales |",
          "|---|---|---|---|---|---|"]
@@ -173,6 +182,8 @@ def main() -> int:
         L.append(f"| {pair} | {s['n']} | {s['win']}% | {s['avg']:+} | {s['avg'] * MXN_PER_PIP_001[pair]:+.1f} |")
     L += ["", f"- Operaciones por día (2024): {len(oos) / days * 7 / 5:.1f}",
           f"- Probabilidad de que el resultado de 2024 sea suerte: {pval:.1%}",
+          f"- Solo el cruce, sin EMAs ni zonas (la forma más simple): "
+          f"{summ(pd.concat([r['t'] for r in results if r['zone'] is None and not r['trend']])['pips'])['avg']:+} pips promedio por operación.",
           f"- Variantes con ganancia promedio positiva: {n_pos_is}/{len(results)} en 2022–2023 y {n_pos_oos}/{len(results)} en 2024.",
           "", "## Decisión", f"**{'TIENE VENTAJA' if ok else 'NO TIENE VENTAJA'}** después de costos."]
     OUT.parent.mkdir(exist_ok=True)
