@@ -72,7 +72,7 @@ def labels(o, h, l, c, a, idx, s, m, cost):
     return out
 
 
-def build(pair, m1, tf):
+def build(pair, m1, tf, live=False):
     d = P.rs(m1, tf)
     o, c, h, l = d["open"], d["close"], d["high"], d["low"]
     a = P.atr(d)
@@ -111,7 +111,7 @@ def build(pair, m1, tf):
     tot = sum(trig.values())
     sig = np.sign(tot)
     idx = np.where(sig != 0)[0]
-    idx = idx[(idx > 250) & (idx < len(d) - MAXB - 1)]
+    idx = idx[(idx > 250) & ((idx >= len(d) - 3) if live else (idx < len(d) - MAXB - 1))]
     s = sig[idx].astype(np.int8)
     day = d.index.floor("D")
     hd_, ld_ = h.groupby(day).cummax(), l.groupby(day).cummin()
@@ -123,7 +123,7 @@ def build(pair, m1, tf):
     ix = d.index[idx]
     v = lambda x: (x.to_numpy() if hasattr(x, "to_numpy") else x)[idx]
     f = {
-        "t": d.index[idx + 1], "dir": s, "hora": ix.hour, "dia": ix.dayofweek, "dia_mes": ix.day,
+        "t": d.index[idx] + pd.Timedelta(tf) if live else d.index[idx + 1], "dir": s, "hora": ix.hour, "dia": ix.dayofweek, "dia_mes": ix.day,
         **{n: s * trig[n][idx] for n in TRIG},
         "n_gatillos": s * tot[idx],
         "k_al": np.where(s == 1, v(k), 100 - v(k)), "rsi_al": np.where(s == 1, v(rsi), 100 - v(rsi)),
@@ -156,6 +156,10 @@ def build(pair, m1, tf):
             for n in ("emas", "k", "kd", "pend", "rango"):
                 f[tag + n] = np.full(len(idx), np.nan)
     df = pd.DataFrame(f)
+    if live:
+        df["atr"], df["close"], df["bar"] = A[idx], C[idx], ix
+        df["pair"] = pair
+        return df
     oo, hh, ll, cc = (x.to_numpy() for x in (o, h, l, c))
     df["R1"] = labels(oo, hh, ll, cc, A, idx, s, 1.0, COST[pair])
     df["R15"] = labels(oo, hh, ll, cc, A, idx, s, 1.5, COST[pair])
