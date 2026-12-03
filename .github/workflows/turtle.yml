@@ -21,12 +21,12 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements-scan.txt
-      - run: python turtle_research.py
+      - run: python turtle_research.py tendencia
       - name: Guardar resultados
         run: |
           git config user.name "escaner-bot"
           git config user.email "escaner-bot@users.noreply.github.com"
-          git add data/turtle.md data/turtle_config.json
+          git add data/turtle*
           git diff --cached --quiet || git commit -m "Validación Turtle Soup"
           git pull --rebase -X theirs || { git rebase --abort; exit 1; }
           git push
