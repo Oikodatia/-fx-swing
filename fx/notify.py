@@ -29,9 +29,11 @@ def format_alert(pair: str, info: dict, news_note: str = "") -> str:
         f"Vela {config.STRATEGY['timeframe']} cerrada: {info['time'][:16].replace('T', ' ')} UTC\n"
         + (f"{news_note}\n" if news_note else "")
         + context_lines(pair, info)
-        + "Revisa el precio actual en tu plataforma antes de entrar.\n"
-        + f"📝 Si entras, regístrala: /op {'compra' if info['signal'] == 1 else 'venta'} {pair.replace('/', '').lower()} "
-          f"{info['entry']:.{d}f} sl {info['sl']:.{d}f} tp {info['tp']:.{d}f} lote {m['lots']:.2f}"
+        + "Revisa el precio actual en tu plataforma antes de entrar.\n\n"
+        + "📝 ¿La tomaste? Regístrala para medir tus resultados:\n"
+        + "• Con estos mismos precios: toca ✅ abajo.\n"
+        + "• Con precios distintos: RESPONDE a este mensaje con tu entrada, stop, objetivo y lote, en ese orden.\n"
+        + f"  Ejemplo: {info['entry']:.{d}f} {info['sl']:.{d}f} {info['tp']:.{d}f} {m['lots']:.2f}"
     )
 
 
@@ -53,17 +55,24 @@ def context_lines(pair: str, info: dict) -> str:
     return "".join(line + "\n" for line in out)
 
 
-def send_telegram(text: str) -> bool:
+def send_telegram(text: str, buttons: list[list[dict]] | None = None) -> int | None:
+    """Manda un mensaje (con botones opcionales). Devuelve el id del mensaje o None si falló."""
     token = os.environ.get("TELEGRAM_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
     if not token or not chat_id:
         print("[aviso] Falta TELEGRAM_TOKEN o TELEGRAM_CHAT_ID; mensaje no enviado:\n" + text)
-        return False
-    resp = requests.post(
-        f"https://api.telegram.org/bot{token}/sendMessage",
-        json={"chat_id": chat_id, "text": text},
-        timeout=20,
-    )
+        return None
+    body = {"chat_id": chat_id, "text": text}
+    if buttons:
+        body["reply_markup"] = {"inline_keyboard": buttons}
+    resp = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=body, timeout=20)
     if not resp.ok:
         print(f"[error] Telegram respondió {resp.status_code}: {resp.text}")
-    return resp.ok
+        return None
+    return resp.json().get("result", {}).get("message_id")
+
+
+def alert_buttons(pair: str, time: str) -> list[list[dict]]:
+    key = f"{pair.replace('/', '')}|{time[:13]}"
+    return [[{"text": "✅ La tomé con estos precios", "callback_data": f"t|{key}"}],
+            [{"text": "✏️ Entré con otros precios", "callback_data": f"o|{key}"}]]
