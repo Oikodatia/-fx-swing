@@ -1,6 +1,8 @@
 """Bitácora de operaciones reales del usuario, registradas desde Telegram (gratis, sin contraseñas nuevas).
 
-Comandos en el grupo de Telegram (el escáner los lee cada 15 minutos):
+Registro desde el grupo de Telegram (el escáner lo lee cada 5 minutos):
+  Botón "✅ La tomé con estos precios" debajo de cada alerta.
+  Responder a la alerta con: entrada stop objetivo lote   (si tus precios fueron distintos)
   /op venta eurusd 1.08396 sl 1.08602 tp 1.08279 lote 0.01
   /op compra oro 2650.5 2640 2671 0.02        (sin etiquetas: entrada, stop, objetivo, lote)
   /cerrar eurusd 1.0830                       (si la cerraste a mano antes del stop u objetivo)
@@ -59,13 +61,70 @@ def fetch_commands(state: dict) -> list[dict]:
     out = []
     for u in updates:
         state["offset"] = max(state.get("offset", 0), u["update_id"] + 1)
+        cq = u.get("callback_query")
+        if cq:  # toque en un botón de una alerta
+            if str(cq.get("message", {}).get("chat", {}).get("id")) == str(chat):
+                out.append({"kind": "boton", "text": cq.get("data", ""), "cb_id": cq["id"],
+                            "date": pd.Timestamp(cq["message"]["date"], unit="s", tz="UTC"),
+                            "quien": cq.get("from", {}).get("first_name", "?")})
+            continue
         m = u.get("message") or u.get("edited_message") or {}
         text = (m.get("text") or "").strip()
-        if str(m.get("chat", {}).get("id")) != str(chat) or not text.startswith("/"):
-            continue  # solo se aceptan comandos del grupo configurado
-        out.append({"text": text, "date": pd.Timestamp(m["date"], unit="s", tz="UTC"),
-                    "quien": m.get("from", {}).get("first_name", "?")})
+        if str(m.get("chat", {}).get("id")) != str(chat):
+            continue  # solo se acepta el grupo configurado
+        reply = m.get("reply_to_message") or {}
+        item = {"text": text, "date": pd.Timestamp(m["date"], unit="s", tz="UTC"),
+                "quien": m.get("from", {}).get("first_name", "?")}
+        if reply.get("from", {}).get("is_bot") and not text.startswith("/"):
+            out.append({**item, "kind": "respuesta", "reply_id": reply.get("message_id")})
+        elif text.startswith("/"):
+            out.append({**item, "kind": "comando"})
     return out
+
+
+def answer_button(cb_id: str, text: str) -> None:
+    token = os.environ.get("TELEGRAM_TOKEN")
+    try:
+        requests.post(f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                      json={"callback_query_id": cb_id, "text": text[:190]}, timeout=10)
+    except Exception:
+        pass  # si ya expiró, no pasa nada: la confirmación llega como mensaje
+
+
+def parse_numbers(text: str, alert: dict) -> dict | None:
+    """Respuesta a una alerta: 'entrada stop objetivo lote' (lo que falte se toma de la alerta)."""
+    words = re.split(r"[\s,;]+", text.lower())
+    labeled, free, key = {}, [], None
+    for w in words:
+        if w in ("sl", "stop"):
+            key = "sl"
+        elif w in ("tp", "objetivo", "obj"):
+            key = "tp"
+        elif w in ("lote", "lotes", "lot", "lots"):
+            key = "lots"
+        elif w in ("entrada", "entry", "en"):
+            key = "entry"
+        else:
+            try:
+                v = float(w)
+            except ValueError:
+                continue
+            if key:
+                labeled[key], key = v, None
+            else:
+                free.append(v)
+    for k in ("entry", "sl", "tp", "lots"):
+        if k not in labeled and free:
+            labeled[k] = free.pop(0)
+    if not labeled:
+        return None
+    op = {"pair": alert["pair"], "dir": alert["signal"], "entry": labeled.get("entry", alert["entry"]),
+          "sl": labeled.get("sl", alert["sl"]), "tp": labeled.get("tp", alert["tp"]),
+          "lots": labeled.get("lots", alert.get("lots", 0.01))}
+    d = op["dir"]
+    if (op["sl"] - op["entry"]) * d >= 0 or (op["tp"] - op["entry"]) * d <= 0:
+        return None
+    return op
 
 
 def parse_op(text: str) -> dict | None:
@@ -131,7 +190,8 @@ def describe_op(op: dict) -> str:
         s = op["senal"]
         diff = (op["entry"] - s["entry"]) * op["dir"] / abs(s["entry"] - s["sl"])
         lines.append(f"✅ Sigue la señal de la app ({s['time'][:16].replace('T', ' ')} UTC). "
-                     f"Entraste {abs(diff):.2f}R {'peor' if diff > 0 else 'mejor'} que la entrada sugerida.")
+                     + ("Entraste al precio sugerido." if abs(diff) < 0.01 else
+                        f"Entraste {abs(diff):.2f}R {'peor' if diff > 0 else 'mejor'} que la entrada sugerida."))
         tol = 0.05 * abs(s["entry"] - s["sl"])
         if abs(op["sl"] - s["sl"]) > tol or abs(op["tp"] - s["tp"]) > tol:
             lines.append("ℹ️ Tu stop u objetivo son distintos a los sugeridos.")
@@ -193,21 +253,74 @@ def summary(ops: list[dict], alerts: list[dict]) -> str:
 
 
 # ---------------- ciclo principal (lo llama scan.py) ----------------
+def register(op: dict, ops: list[dict], quien: str, when: pd.Timestamp, sig: dict | None) -> dict:
+    op.update({"id": len(ops) + 1, "quien": quien, "abierta": when.isoformat()})
+    op["gain_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["tp"], op["lots"]), 2)
+    op["loss_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["sl"], op["lots"]), 2)
+    op["senal"] = {k: sig[k] for k in ("pair", "time", "entry", "sl", "tp")} if sig else None
+    ops.append(op)
+    return op
+
+
+def find_alert(alerts: list[dict], key: str | None = None, msg_id=None) -> dict | None:
+    for a in reversed(alerts):
+        if a.get("bloqueada"):
+            continue
+        if msg_id is not None and a.get("msg_id") == msg_id:
+            return a
+        if key and f"{a['pair'].replace('/', '')}|{a['time'][:13]}" == key:
+            return a
+    return None
+
+
 def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
     state, ops = _load(STATE, {}), _load(JOURNAL, [])
     for c in fetch_commands(state):
+        kind = c.get("kind", "comando")
+        if kind == "boton":
+            action, _, key = c["text"].partition("|")
+            a = find_alert(alerts, key=key)
+            if not a:
+                answer_button(c["cb_id"], "No encontré esa alerta.")
+                continue
+            if action == "o":
+                answer_button(c["cb_id"], "Responde a la alerta con tus precios.")
+                d = decimals(a["pair"])
+                send(f"✏️ {c['quien']}: para registrar {a['pair']} con tus precios, RESPONDE a la alerta "
+                     f"(mantén presionado el mensaje → Responder) con entrada, stop, objetivo y lote, en ese orden.\n"
+                     f"Ejemplo: {a['entry']:.{d}f} {a['sl']:.{d}f} {a['tp']:.{d}f} {a.get('lots', 0.01):.2f}\n"
+                     f"Solo cambia los números que sean distintos.")
+                continue
+            if any(o.get("senal") and o["senal"]["time"] == a["time"] and o["senal"]["pair"] == a["pair"]
+                   and o["quien"] == c["quien"] for o in ops):
+                answer_button(c["cb_id"], "Ya estaba registrada.")
+                continue
+            op = {"pair": a["pair"], "dir": a["signal"], "entry": a["entry"], "sl": a["sl"], "tp": a["tp"],
+                  "lots": a.get("lots", 0.01)}
+            register(op, ops, c["quien"], max(c["date"], now - pd.Timedelta(minutes=10)), a)
+            answer_button(c["cb_id"], "Registrada ✅")
+            send(describe_op(op))
+            continue
+        if kind == "respuesta":
+            a = find_alert(alerts, msg_id=c["reply_id"])
+            if not a:
+                continue  # respuesta a otro mensaje del bot: se ignora
+            op = parse_numbers(c["text"], a)
+            if not op:
+                if not re.search(r"\d", c["text"]):
+                    continue  # comentario sin precios: se ignora
+                send("No entendí tus precios. Responde a la alerta con: entrada stop objetivo lote (ejemplo: 1.08410 1.08602 1.08279 0.01)")
+                continue
+            register(op, ops, c["quien"], c["date"], a)
+            send(describe_op(op))
+            continue
         cmd = c["text"].split()[0].split("@")[0].lower()
         if cmd == "/op":
             op = parse_op(c["text"])
             if not op:
                 send("No entendí la operación. Ejemplo: /op venta eurusd 1.08396 sl 1.08602 tp 1.08279 lote 0.01")
                 continue
-            op.update({"id": len(ops) + 1, "quien": c["quien"], "abierta": c["date"].isoformat()})
-            op["gain_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["tp"], op["lots"]), 2)
-            op["loss_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["sl"], op["lots"]), 2)
-            sig = match_signal(op, alerts, c["date"])
-            op["senal"] = {k: sig[k] for k in ("pair", "time", "entry", "sl", "tp")} if sig else None
-            ops.append(op)
+            register(op, ops, c["quien"], c["date"], match_signal(op, alerts, c["date"]))
             send(describe_op(op))
         elif cmd == "/cerrar":
             words = c["text"].lower().split()[1:]
