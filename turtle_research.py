@@ -9,6 +9,7 @@ Si pasa las 3, se guarda data/turtle_config.json con "activa": true. Si no, qued
 """
 import itertools
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,8 @@ RNG = np.random.default_rng(7)
 SPLIT = 0.70
 N_FOLDS = 6
 MIN_IS = 60
+TREND = len(sys.argv) > 1 and sys.argv[1] == "tendencia"   # versión a favor de la tendencia
+SUF = "_tendencia" if TREND else ""
 
 
 def pf(r) -> float | None:
@@ -64,7 +67,8 @@ def load() -> dict:
 
 def grid():
     for tf, confirm, tp_r, mb in itertools.product(("1h", "4h", "1d"), (False, True), (1.0, 1.5, 2.0, 3.0), (10, 20)):
-        yield {"timeframe": tf, "lookback": 20, "min_age": 4, "confirm": confirm, "tp_r": tp_r, "max_bars": mb}
+        yield {"timeframe": tf, "lookback": 20, "min_age": 4, "confirm": confirm, "tp_r": tp_r, "max_bars": mb,
+               "trend": TREND}
 
 
 def run_variant(data: dict, p: dict) -> pd.DataFrame:
@@ -140,7 +144,7 @@ def main() -> int:
     worst_cb = round(float((comb.cumsum() - comb.cumsum().cummax()).min()), 1)
 
     bp = best["p"]
-    L = ["# Turtle Soup clásica: validación", "",
+    L = [f"# Turtle Soup {'a favor de la tendencia (EMA 50/200)' if TREND else 'clásica'}: validación", "",
          f"Historia: {start:%d/%m/%Y} a {end:%d/%m/%Y}, {len(data)} pares, costos reales (spread + deslizamiento + swap).",
          f"Variantes probadas: {len(variants)} (1h/4h/1d, con y sin vela de confirmación, objetivo 1:1 a 1:3, cierre 10 o 20 velas).",
          "", "## Reglas fijadas antes de ver resultados",
@@ -174,8 +178,8 @@ def main() -> int:
           f"- Regla 1: {'✅' if ok1 else '❌'}  Regla 2: {'✅' if ok2 else '❌'}  Regla 3: {'✅' if ok3 else '❌'}",
           f"- **{'SE ACTIVA' if activa else 'NO SE ACTIVA'}**"]
     OUT.mkdir(exist_ok=True)
-    (OUT / "turtle.md").write_text("\n".join(L) + "\n")
-    (OUT / "turtle_config.json").write_text(json.dumps({"activa": activa, **bp}, indent=2))
+    (OUT / f"turtle{SUF}.md").write_text("\n".join(L) + "\n")
+    (OUT / f"turtle{SUF}_config.json").write_text(json.dumps({"activa": activa, **bp}, indent=2))
     print("\n".join(L))
     return 0
 
