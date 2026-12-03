@@ -1,0 +1,51 @@
+name: Setups alta probabilidad
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  estudio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        tf: ["5min", "15min", "1h", "4h"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-scan.txt pyarrow scikit-learn scipy
+      - run: python setups_study.py ${{ matrix.tf }} raw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: celdas-${{ matrix.tf }}
+          path: data/setups/celdas_${{ matrix.tf }}.csv
+
+  reporte:
+    needs: estudio
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pandas numpy
+      - uses: actions/download-artifact@v4
+        with:
+          path: data/setups
+          merge-multiple: true
+      - run: python setups_report.py
+      - name: Guardar resultados
+        run: |
+          git config user.name "escaner-bot"
+          git config user.email "escaner-bot@users.noreply.github.com"
+          git add data/setups.md data/setups/
+          git diff --cached --quiet || git commit -m "Setups alta probabilidad"
+          for i in 1 2 3; do git pull --rebase -X theirs && git push && break; sleep 5; done
