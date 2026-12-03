@@ -19,7 +19,7 @@ from fx import config, journal, news, risk, store
 from fx.backtest import run_backtest, stats
 from fx.backtest import costs, open_trade
 from fx.data import drop_open_candle, load_pair
-from fx.notify import format_alert, send_telegram
+from fx.notify import alert_buttons, format_alert, send_telegram
 from fx.strategy import add_indicators, latest_signal
 
 ALERTS_FILE = Path(__file__).parent / "data" / "alerts.json"
@@ -138,7 +138,10 @@ def main() -> int:
                 info["_hist"] = stats(run_backtest(h4, **costs(pair)))
             except Exception as exc:
                 print(f"[aviso] historial de {pair}: {exc}")
-            send_telegram(format_alert(pair, info, "\n".join(notes)))
+            record["msg_id"] = send_telegram(format_alert(pair, info, "\n".join(notes)), alert_buttons(pair, info["time"]))
+            acc = config.ACCOUNT
+            record["lots"] = risk.trade_money(pair, info["signal"], info["entry"], info["sl"], info["tp"],
+                                              acc["capital"], acc["risk_pct"])["lots"]
             open_sides[pair] = side
         alerts.append(record)
         sent_keys.add((pair, info["time"]))
