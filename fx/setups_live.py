@@ -1,4 +1,4 @@
-"""Alertas de los setups de alta probabilidad (prueba en demo).
+"""Alertas de los setups de alta probabilidad (intradía).
 
 Setups validados en data/setups.md (2016-2024, cada año probado sin verlo antes):
   EUR/GBP 15m objetivo 1 ATR (top 0.2%), USD/JPY 15m objetivo 1 ATR en Asia (top 0.2%),
@@ -85,7 +85,6 @@ def message(s, row, prob):
     tf = "15m" if s["model"].startswith("15") else "1h"
     hrs = 4 if tf == "15m" else 16
     lines = [f"🎯 SETUP ALTA PROBABILIDAD · {pair} {tf} · {'COMPRA' if side == 1 else 'VENTA'}",
-             "🧪 Prueba en demo (1 mes)",
              f"Acierto histórico {s['acierto']}% · ganó {s['anios']} años · prob. del modelo {prob:.0%}",
              "",
              f"Entrada: ~{entry:.{d}f}",
