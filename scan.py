@@ -18,12 +18,26 @@ import pandas as pd
 from fx import config, journal, news, risk, store
 from fx.backtest import run_backtest, stats
 from fx.backtest import costs, open_trade
-from fx.data import drop_open_candle, load_pair
+from fx.data import download, drop_open_candle, load_pair
 from fx.notify import alert_buttons, format_alert, send_telegram
 from fx.strategy import add_indicators, latest_signal
 
 ALERTS_FILE = Path(__file__).parent / "data" / "alerts.json"
 STATUS_FILE = Path(__file__).parent / "data" / "status.json"
+
+
+_MXN = []
+
+
+def usd_mxn() -> float:
+    """Tipo de cambio dólar/peso del día (para mostrar montos en pesos)."""
+    if not _MXN:
+        try:
+            _MXN.append(float(download("MXN=X", "1d", "5d")["Close"].iloc[-1]))
+        except Exception as exc:
+            print(f"[aviso] tipo de cambio: {exc}")
+            _MXN.append(19.5)
+    return _MXN[0]
 
 
 def load_json(path: Path, default):
@@ -133,15 +147,14 @@ def main() -> int:
                     notes.append(f"⚠️ Noticia fuerte próxima: {up}")
             if same:
                 notes.append(f"⚠️ Correlacionada con {', '.join(same)} (misma apuesta al dólar): considera usar la mitad del lotaje")
+            info["_usdmxn"] = usd_mxn()
             try:  # historial del par para dar contexto en la alerta
                 h4 = add_indicators(store.history(config.PAIRS[pair], config.STRATEGY["timeframe"]))
                 info["_hist"] = stats(run_backtest(h4, **costs(pair)))
             except Exception as exc:
                 print(f"[aviso] historial de {pair}: {exc}")
             record["msg_id"] = send_telegram(format_alert(pair, info, "\n".join(notes)), alert_buttons(pair, info["time"]))
-            acc = config.ACCOUNT
-            record["lots"] = risk.trade_money(pair, info["signal"], info["entry"], info["sl"], info["tp"],
-                                              acc["capital"], acc["risk_pct"])["lots"]
+            record["lots"] = 0.01
             open_sides[pair] = side
         alerts.append(record)
         sent_keys.add((pair, info["time"]))
