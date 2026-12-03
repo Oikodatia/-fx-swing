@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from fx import config, news, risk, store
+from fx import config, journal, news, risk, store
+from fx.backtest import run_backtest, stats
 from fx.backtest import costs, open_trade
 from fx.data import drop_open_candle, load_pair
 from fx.notify import format_alert, send_telegram
@@ -132,6 +133,11 @@ def main() -> int:
                     notes.append(f"⚠️ Noticia fuerte próxima: {up}")
             if same:
                 notes.append(f"⚠️ Correlacionada con {', '.join(same)} (misma apuesta al dólar): considera usar la mitad del lotaje")
+            try:  # historial del par para dar contexto en la alerta
+                h4 = add_indicators(store.history(config.PAIRS[pair], config.STRATEGY["timeframe"]))
+                info["_hist"] = stats(run_backtest(h4, **costs(pair)))
+            except Exception as exc:
+                print(f"[aviso] historial de {pair}: {exc}")
             send_telegram(format_alert(pair, info, "\n".join(notes)))
             open_sides[pair] = side
         alerts.append(record)
@@ -150,7 +156,20 @@ def main() -> int:
     ALERTS_FILE.write_text(json.dumps(alerts[-500:], indent=2))
     STATUS_FILE.write_text(json.dumps({p: {k: v for k, v in s.items() if not k.startswith("_")} for p, s in status.items()}, indent=2))
 
-    # 4) Revisión mensual automática (o forzada con REVISION=true)
+    # 4) Bitácora: comandos /op /cerrar /mis desde Telegram, seguimiento y resumen cada 14 días
+    cache = {}
+
+    def h1_loader(symbol):
+        if symbol not in cache:
+            cache[symbol] = store.history(symbol, "1h")
+        return cache[symbol]
+
+    try:
+        journal.run(alerts, send_telegram, now, h1_loader)
+    except Exception as exc:
+        print(f"[aviso] La bitácora falló: {exc}")
+
+    # 5) Revisión mensual automática (o forzada con REVISION=true)
     import review
     if os.environ.get("REVISION", "").lower() == "true" or review.is_due(now):
         try:
