@@ -16,25 +16,44 @@ def decimals(pair: str) -> int:
 def format_alert(pair: str, info: dict, news_note: str = "") -> str:
     d = decimals(pair)
     side = "🟢 COMPRA" if info["signal"] == 1 else "🔴 VENTA"
-    acc = config.ACCOUNT
-    m = trade_money(pair, info["signal"], info["entry"], info["sl"], info["tp"], acc["capital"], acc["risk_pct"])
     return (
         f"{side} {pair}\n"
         f"Entrada: {info['entry']:.{d}f}\n"
         f"Stop: {info['sl']:.{d}f}\n"
         f"Objetivo: {info['tp']:.{d}f}\n"
-        f"Lotaje sugerido: {m['lots']:.2f} lotes (cuenta ${acc['capital']:,.0f}, riesgo {acc['risk_pct']:g}%)\n"
-        f"Si llega al objetivo: +${m['gain_tp']:,.2f} | Si toca el stop: -${abs(m['loss_sl']):,.2f}\n"
+        f"{tiers_block(pair, info)}"
         f"Tendencia: {info['trend']} | RSI {info['rsi']:.0f}\n"
         f"Vela {config.STRATEGY['timeframe']} cerrada: {info['time'][:16].replace('T', ' ')} UTC\n"
         + (f"{news_note}\n" if news_note else "")
         + context_lines(pair, info)
         + "Revisa el precio actual en tu plataforma antes de entrar.\n\n"
         + "📝 ¿La tomaste? Regístrala para medir tus resultados:\n"
-        + "• Con estos mismos precios: toca ✅ abajo.\n"
+        + "• Con estos mismos precios y 0.01 lote: toca ✅ abajo.\n"
         + "• Con precios distintos: RESPONDE a este mensaje con tu entrada, stop, objetivo y lote, en ese orden.\n"
-        + f"  Ejemplo: {info['entry']:.{d}f} {info['sl']:.{d}f} {info['tp']:.{d}f} {m['lots']:.2f}"
+        + f"  Ejemplo: {info['entry']:.{d}f} {info['sl']:.{d}f} {info['tp']:.{d}f} 0.01"
     )
+
+
+TIERS_MXN = (100, 1000, 5000)
+
+
+def tiers_block(pair: str, info: dict) -> str:
+    """Lote, pérdida y ganancia en pesos para cuentas de 100, 1,000 y 5,000 pesos."""
+    fx = info.get("_usdmxn") or 19.5
+    risk_pct = config.ACCOUNT["risk_pct"]
+    lines = ["💰 Según tu saldo (pesos):"]
+    for cap in TIERS_MXN:
+        m = trade_money(pair, info["signal"], info["entry"], info["sl"], info["tp"], cap / fx, risk_pct)
+        loss, gain = abs(m["loss_sl"]) * fx, m["gain_tp"] * fx
+        pct = 100 * loss / cap
+        if pct <= 2:
+            tag = "✅"
+        elif pct <= 5:
+            tag = "⚠️ riesgo alto"
+        else:
+            tag = "❌ no conviene, arriesgas demasiado"
+        lines.append(f"• ${cap:,} → {m['lots']:.2f} lotes: pierdes ${loss:,.0f} ({pct:.0f}% de tu cuenta) o ganas ${gain:,.0f}  {tag}")
+    return "\n".join(lines) + "\n"
 
 
 def context_lines(pair: str, info: dict) -> str:
@@ -74,5 +93,5 @@ def send_telegram(text: str, buttons: list[list[dict]] | None = None) -> int | N
 
 def alert_buttons(pair: str, time: str) -> list[list[dict]]:
     key = f"{pair.replace('/', '')}|{time[:13]}"
-    return [[{"text": "✅ La tomé con estos precios", "callback_data": f"t|{key}"}],
+    return [[{"text": "✅ La tomé: estos precios y 0.01 lote", "callback_data": f"t|{key}"}],
             [{"text": "✏️ Entré con otros precios", "callback_data": f"o|{key}"}]]
