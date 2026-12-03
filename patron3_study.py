@@ -42,8 +42,10 @@ def main() -> int:
          "Cada año se prueba con un modelo que nunca vio ese año: aprende con años anteriores y fija su umbral con el año previo. "
          "Objetivo 1.5 ATR, stop 1 ATR, con velas de 1m/5m, costos de cuenta estándar.", ""]
     verdict = []
+    PARES = []
     for win_name, win in (("creciente (desde 2010)", None), ("reciente (3 años previos)", 3)):
         rows = {q: [] for q in QS}
+        selall = {q: [] for q in QS}
         for Y in YEARS:
             lo = P.START.year if win is None else Y - 1 - win
             tr = df[(df["y"] >= lo) & (df["y"] < Y - 1)]
@@ -57,6 +59,7 @@ def main() -> int:
             for q in QS:
                 mask = pt >= np.quantile(pb, q)
                 sel = te[mask]
+                selall[q].append(sel[["pair", "hora", "y", COL]].assign(peso=peso_all[sel.index] if len(sel) else []))
                 rows[q].append((Y, sel[COL].to_numpy(), peso_all[sel.index] if len(sel) else np.array([])))
             print(win_name, Y, "listo", flush=True)
         L += [f"## Ventana {win_name}", "",
@@ -75,10 +78,29 @@ def main() -> int:
             L.append(f"| Top {round((1 - q) * 100, 1):g}% | {cells} | **{s['avg']:+} ({s['n']})** | {s['win']}% | {s['pf']} | "
                      f"{s['p']:.0%} | {np.mean(allr * allp) if len(allr) else 0:+.1f} | {'✅' if ok else '❌'} |")
         L.append("")
+        if win is None:
+            P2 = ["# Por par: ventana creciente (reentrenada cada año, 2016–2024)", ""]
+            for q in (0.998, 0.995):
+                d = pd.concat(selall[q])
+                P2 += [f"## Top {round((1 - q) * 100, 1):g}%", "",
+                       "| Par | Ops | Ops/mes | Acierto | R prom | Factor | Suerte | Pesos/op (0.01) | Años +/total |", "|---|---|---|---|---|---|---|---|---|"]
+                for pr, g in d.groupby("pair"):
+                    s2 = P.stats(g[COL].to_numpy())
+                    yy = g.groupby("y")[COL].mean()
+                    P2.append(f"| {pr} | {s2['n']} | {s2['n'] / 108:.1f} | {s2['win']}% | {s2['avg']:+} | {s2['pf']} | {s2['p']:.0%} | "
+                              f"{(g[COL] * g['peso']).mean():+.1f} | {(yy > 0).sum()}/{len(yy)} |")
+                P2 += ["", "Por hora (hora del dato = Nueva York sin horario de verano; México = esa hora − 1):", "", "| Hora dato | Ops | Acierto | R prom |", "|---|---|---|---|"]
+                for h, g in d.groupby("hora"):
+                    if len(g) >= 15:
+                        s2 = P.stats(g[COL].to_numpy())
+                        P2.append(f"| {h} | {s2['n']} | {s2['win']}% | {s2['avg']:+} |")
+                P2.append("")
+            PARES = P2
     L += ["Celdas: R promedio por operación en ese año (número de operaciones). Positivo = ganó después de costos.", "",
           "## Conclusión",
           ("**Pasa:** " + "; ".join(verdict) + ". El patrón se sostiene si el modelo se reentrena cada año.") if verdict else
           "**No pasa.** Ni reentrenando cada año el patrón gana de forma consistente."]
+    L += [""] + PARES
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text("\n".join(L) + "\n")
     print("\n".join(L))
