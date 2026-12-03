@@ -27,6 +27,7 @@ COST_PIPS = {"EUR/USD": 1.5, "GBP/USD": 1.9, "USD/JPY": 1.8, "EUR/JPY": 2.3}   #
 MXN_PER_PIP_001 = {"EUR/USD": 1.95, "GBP/USD": 1.95, "USD/JPY": 1.25, "EUR/JPY": 1.25}  # 0.01 lote, aprox
 START, SPLIT = pd.Timestamp("2022-01-01", tz="UTC"), pd.Timestamp("2024-01-01", tz="UTC")
 MAX_BARS = 12
+EMA_FAST, EMA_MID = 3, 6          # EMAs del indicador "EMA's Maleta JN WZM" del usuario: 3, 6 y 50
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "data" / "maleta.md"
 RNG = np.random.default_rng(11)
@@ -56,8 +57,8 @@ def resample(df: pd.DataFrame, tf: str) -> pd.DataFrame:
 def indicators(df: pd.DataFrame, slow: int) -> pd.DataFrame:
     d = df.copy()
     c = d["close"]
-    d["ef"] = c.ewm(span=9, adjust=False).mean()
-    d["em"] = c.ewm(span=21, adjust=False).mean()
+    d["ef"] = c.ewm(span=EMA_FAST, adjust=False).mean()
+    d["em"] = c.ewm(span=EMA_MID, adjust=False).mean()
     d["es"] = c.ewm(span=slow, adjust=False).mean()
     lo, hi = d["low"].rolling(14).min(), d["high"].rolling(14).max()
     k = (100 * (c - lo) / (hi - lo)).rolling(3).mean()
@@ -125,7 +126,7 @@ def main() -> int:
         print(pair, len(m1), "velas 1m", m1.index[0].date(), "a", m1.index[-1].date(), flush=True)
         del m1
 
-    grid = list(itertools.product(("5min", "15min"), (50, 100, 200), (80, 70), ((5, 5), (10, 10), (10, 5), (5, 10)), (False, True)))
+    grid = list(itertools.product(("5min", "15min"), (50,), (80, 70), ((5, 5), (10, 10), (10, 5), (5, 10)), (False, True)))
     cache, results = {}, []
     for tf, slow, zone, (tp, sl), sess in grid:
         rows = []
@@ -160,7 +161,7 @@ def main() -> int:
          f"Datos de 1 minuto 2022–2024, {len(PAIRS)} pares, costos de cuenta estándar "
          f"(EUR/USD {COST_PIPS['EUR/USD']} pips por operación). {len(grid)} variantes probadas.", "",
          "## Mejor variante (elegida solo con 2022–2023)",
-         f"**{best['tf']}**, EMAs 9/21/{best['slow']}, estocástico 14-3-3 zona {best['zone']}/{100 - best['zone']}, "
+         f"**{best['tf']}**, EMAs {EMA_FAST}/{EMA_MID}/{best['slow']}, estocástico 14-3-3 zona {best['zone']}/{100 - best['zone']}, "
          f"objetivo {best['tp']} pips, stop {best['sl']} pips, {'solo Londres/NY' if best['sess'] else 'todo el día'}.", "",
          "| Periodo | Operaciones | Acierto | Pips promedio (con costos) | Factor beneficio | Pips totales |",
          "|---|---|---|---|---|---|"]
