@@ -201,13 +201,13 @@ def main() -> int:
             peso = (c_["pips_riesgo"] * c_["pair"].map(MXN_PIP)).to_numpy()
             L.append(f"| Todas las entradas | {base['n']} | {base['n'] / days_te:.1f} | {base['win']}% | {base['avg']:+} | {base['pf']} | {base['p']:.0%} | "
                      f"{np.mean(c_[col].to_numpy() * peso):+.1f} |")
-            for q in (0.90, 0.95, 0.99):
+            for q in (0.90, 0.95, 0.99, 0.995, 0.998):
                 thr = np.quantile(pb, q)
                 mask = pt >= thr
                 s = stats(c_[col].to_numpy()[mask])
                 ok = s["avg"] > 0 and s["pf"] >= 1.10 and s["n"] >= 100 and s["p"] < 0.05
                 ok_any |= ok
-                L.append(f"| Top {100 - int(q * 100)}% del modelo | {s['n']} | {s['n'] / days_te:.1f} | {s['win']}% | {s['avg']:+} | {s['pf']} | "
+                L.append(f"| Top {round((1 - q) * 100, 1):g}% del modelo | {s['n']} | {s['n'] / days_te:.1f} | {s['win']}% | {s['avg']:+} | {s['pf']} | "
                          f"{s['p']:.0%} | {np.mean(c_[col].to_numpy()[mask] * peso[mask]) if mask.any() else 0:+.1f} | {'✅' if ok else ''}")
             # patrón legible: árbol pequeño sobre el R
             tree = DecisionTreeRegressor(max_depth=3, min_samples_leaf=max(300, len(a) // 50), random_state=0)
