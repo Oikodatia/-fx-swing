@@ -1,0 +1,10 @@
+{
+  "activa": false,
+  "timeframe": "4h",
+  "lookback": 20,
+  "min_age": 4,
+  "confirm": true,
+  "tp_r": 1.0,
+  "max_bars": 20,
+  "trend": true
+}
