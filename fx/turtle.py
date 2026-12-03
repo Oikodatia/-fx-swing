@@ -14,7 +14,8 @@ import pandas as pd
 from .strategy import atr
 
 DEFAULT = {"timeframe": "4h", "lookback": 20, "min_age": 4, "confirm": False, "tp_r": 2.0, "max_bars": 10,
-           "atr_len": 14, "buffer_atr": 0.1, "min_risk_atr": 0.5}
+           "atr_len": 14, "buffer_atr": 0.1, "min_risk_atr": 0.5,
+           "trend": False, "ema_fast": 50, "ema_slow": 200}
 
 
 def add_signals(df: pd.DataFrame, p: dict | None = None) -> pd.DataFrame:
@@ -33,6 +34,11 @@ def add_signals(df: pd.DataFrame, p: dict | None = None) -> pd.DataFrame:
     if p["confirm"]:
         long_sig &= df["Close"] > df["Open"]
         short_sig &= df["Close"] < df["Open"]
+    if p["trend"]:  # solo a favor de la tendencia: el barrido funciona como retroceso
+        ef = df["Close"].ewm(span=p["ema_fast"], adjust=False).mean()
+        es = df["Close"].ewm(span=p["ema_slow"], adjust=False).mean()
+        long_sig &= ef > es
+        short_sig &= ef < es
 
     df["signal"] = 0
     df.loc[long_sig, "signal"] = 1
@@ -41,7 +47,8 @@ def add_signals(df: pd.DataFrame, p: dict | None = None) -> pd.DataFrame:
     buf = p["buffer_atr"] * df["atr"]
     df["sweep_sl"] = np.where(df["signal"] == 1, df["Low"] - buf, np.where(df["signal"] == -1, df["High"] + buf, np.nan))
     df["nivel"] = np.where(df["signal"] == 1, lo_prev, np.where(df["signal"] == -1, hi_prev, np.nan))
-    df.iloc[: max(n + 1, p["atr_len"] * 3), df.columns.get_loc("signal")] = 0
+    warm = max(n + 1, p["atr_len"] * 3, p["ema_slow"] if p["trend"] else 0)
+    df.iloc[:warm, df.columns.get_loc("signal")] = 0
     return df
 
 
