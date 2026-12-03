@@ -1,0 +1,27 @@
+name: Patron 15m reentrenamiento anual
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patron:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-scan.txt pyarrow scikit-learn
+      - run: python patron3_study.py raw
+      - name: Guardar resultados
+        run: |
+          git config user.name "escaner-bot"
+          git config user.email "escaner-bot@users.noreply.github.com"
+          git add data/patron3.md
+          git diff --cached --quiet || git commit -m "Patron 15m reentrenamiento anual"
+          for i in 1 2 3; do git pull --rebase -X theirs && git push && break; sleep 5; done
