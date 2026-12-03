@@ -100,7 +100,7 @@ def vista():
             infos[pair]["bloqueo"] = news.describe(news.blocking(events, pair, now)) if news_on else ""
             infos[pair]["proxima"] = news.describe(news.upcoming(events, pair, now)) if news_on else ""
 
-    tab1, tab2, tab3, tab4 = st.tabs(["Panel", "Gráficas", "Prueba histórica", "Resultados"])
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(["Panel", "Gráficas", "Prueba histórica", "Resultados", "Mi bitácora"])
 
     # ---------- Panel ----------
     with tab1:
@@ -310,4 +310,63 @@ def vista():
         else:
             st.info("Aún no hay alertas enviadas.")
 
+    with tab5:
+        mi_bitacora()
+
+
+def mi_bitacora():
+    """Operaciones reales registradas desde Telegram con /op (las sigue el escáner cada 15 min)."""
+    st.markdown(
+        "**Registra cada operación que hagas** escribiendo en el grupo de Telegram:  \n"
+        "`/op venta eurusd 1.08396 sl 1.08602 tp 1.08279 lote 0.01`  \n"
+        "Si la cierras a mano: `/cerrar eurusd 1.0830` · Resumen al momento: `/mis`  \n"
+        "Cada alerta trae el comando listo para copiar. Cada 14 días llega un resumen de tu conducta."
+    )
+    try:
+        ops = json.loads((Path(__file__).parent / "data" / "journal.json").read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        ops = []
+    if not ops:
+        st.info("Aún no hay operaciones registradas.")
+        return
+    df = pd.DataFrame(ops)
+    for col in ("resultado", "R", "usd", "senal"):
+        if col not in df:
+            df[col] = None
+    closed = df[df["resultado"].notna()]
+    rr = ((df["tp"] - df["entry"]).abs() / (df["entry"] - df["sl"]).abs()).mean()
+    k = st.columns(4)
+    k[0].metric("Operaciones", len(df), f"{len(df) - len(closed)} abiertas", delta_color="off")
+    if len(closed):
+        usd = closed["usd"].astype(float)
+        k[1].metric("Ganadas / perdidas", f"{(usd > 0).sum()} / {(usd <= 0).sum()}")
+        k[2].metric("Resultado", f"${usd.sum():+,.2f}", f"{closed['R'].astype(float).sum():+.1f} R", delta_color="off")
+    k[3].metric("Riesgo/beneficio que eliges", f"1:{rr:.2f}", f"la app usa 1:{P['tp_r']:g}", delta_color="off")
+    if rr < 1:
+        st.warning(f"En promedio arriesgas más de lo que buscas ganar: necesitas acertar {100 / (1 + rr):.0f}% para no perder.")
+
+    sig = df["senal"].notna()
+    c = st.columns(2)
+    for col, name, g in ((c[0], "Siguiendo señales de la app", df[sig]), (c[1], "Por tu cuenta", df[~sig])):
+        gc = g[g["resultado"].notna()]
+        txt = f"{len(g)} operaciones"
+        if len(gc):
+            txt += f" · {100 * (gc['usd'].astype(float) > 0).mean():.0f}% ganadas · {gc['R'].astype(float).sum():+.1f} R"
+        col.metric(name, txt)
+
+    def estado(r):
+        if isinstance(r["resultado"], str):
+            return f"{'✅' if float(r['usd']) > 0 else '❌'} {r['resultado']} ${float(r['usd']):+,.2f} ({float(r['R']):+.2f} R)"
+        return "⏳ Abierta"
+
+    df["Estado"] = df.apply(estado, axis=1)
+    df["Origen"] = df["senal"].map(lambda s: "Señal de la app" if isinstance(s, dict) else "Por su cuenta")
+    df["Tipo"] = df["dir"].map({1: "Compra", -1: "Venta"})
+    df["Fecha"] = pd.to_datetime(df["abierta"]).dt.tz_convert("America/Mexico_City").dt.strftime("%d/%m %H:%M")
+    show = df[["Fecha", "quien", "pair", "Tipo", "entry", "sl", "tp", "lots", "Origen", "Estado"]]
+    show.columns = ["Fecha (MX)", "Quién", "Par", "Tipo", "Entrada", "Stop", "Objetivo", "Lotes", "Origen", "Estado"]
+    st.dataframe(show.iloc[::-1], hide_index=True, use_container_width=True)
+
+
 vista()
+
