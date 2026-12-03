@@ -317,10 +317,13 @@ def vista():
 def mi_bitacora():
     """Operaciones reales registradas desde Telegram con /op (las sigue el escáner cada 15 min)."""
     st.markdown(
-        "**Registra cada operación que hagas** escribiendo en el grupo de Telegram:  \n"
-        "`/op venta eurusd 1.08396 sl 1.08602 tp 1.08279 lote 0.01`  \n"
-        "Si la cierras a mano: `/cerrar eurusd 1.0830` · Resumen al momento: `/mis`  \n"
-        "Cada alerta trae el comando listo para copiar. Cada 14 días llega un resumen de tu conducta."
+        "**Registra cada operación que hagas** en el grupo de Telegram:  \n"
+        "• Si tomaste una alerta con sus mismos precios: toca **✅ La tomé** debajo de la alerta.  \n"
+        "• Si tus precios fueron distintos: **responde a la alerta** con entrada, stop, objetivo y lote "
+        "(ej. `1.08410 1.08602 1.08279 0.01`).  \n"
+        "• Operación por tu cuenta: `/op venta eurusd 1.08396 sl 1.08602 tp 1.08279 lote 0.01`  \n"
+        "Si la cierras a mano: `/cerrar eurusd 1.0830` · Resumen al momento: `/mis` · "
+        "Cada 14 días llega un resumen de tu conducta."
     )
     try:
         ops = json.loads((Path(__file__).parent / "data" / "journal.json").read_text())
