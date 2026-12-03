@@ -185,6 +185,13 @@ def main() -> int:
     except Exception as exc:
         print(f"[aviso] La bitácora falló: {exc}")
 
+    # 4b) Setups de alta probabilidad (prueba en demo)
+    try:
+        from fx import setups_live
+        setups_live.run(send_telegram, now)
+    except Exception as exc:
+        print(f"[aviso] Setups falló: {exc}")
+
     # 5) Revisión mensual automática (o forzada con REVISION=true)
     import review
     if os.environ.get("REVISION", "").lower() == "true" or review.is_due(now):
