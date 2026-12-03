@@ -28,8 +28,29 @@ def format_alert(pair: str, info: dict, news_note: str = "") -> str:
         f"Tendencia: {info['trend']} | RSI {info['rsi']:.0f}\n"
         f"Vela {config.STRATEGY['timeframe']} cerrada: {info['time'][:16].replace('T', ' ')} UTC\n"
         + (f"{news_note}\n" if news_note else "")
-        + "Revisa el precio actual en tu plataforma antes de entrar."
+        + context_lines(pair, info)
+        + "Revisa el precio actual en tu plataforma antes de entrar.\n"
+        + f"📝 Si entras, regístrala: /op {'compra' if info['signal'] == 1 else 'venta'} {pair.replace('/', '').lower()} "
+          f"{info['entry']:.{d}f} sl {info['sl']:.{d}f} tp {info['tp']:.{d}f} lote {m['lots']:.2f}"
     )
+
+
+def context_lines(pair: str, info: dict) -> str:
+    """Contexto para decidir con más certeza: historial del par, avisos de riesgo y precio límite de entrada."""
+    d, s = decimals(pair), info["signal"]
+    out = []
+    h = info.get("_hist")
+    if h and h.get("operaciones"):
+        out.append(f"📊 Historial en {pair} (desde 2022): {h['operaciones']} ops, acierta {h['acierto_pct']:.0f}%, "
+                   f"factor {h['factor_beneficio']}, {h['R_total']:+.0f}R")
+    if (s == 1 and info["rsi"] >= 75) or (s == -1 and info["rsi"] <= 25):
+        out.append(f"⚠️ Precio muy estirado (RSI {info['rsi']:.0f}): más riesgo de rebote en contra; considera la mitad del lote.")
+    if pair == "USD/JPY" and s == 1 and info["entry"] >= 158:
+        out.append("⚠️ USD/JPY en zona de posible intervención de Japón: puede caer de golpe.")
+    risk = abs(info["entry"] - info["sl"])
+    limit = info["entry"] + s * 0.2 * risk  # más allá, la relación baja de 1:1.5 con el mismo stop y objetivo
+    out.append(f"⏱️ Si te llega tarde: entra solo si el precio no ha pasado de {limit:.{d}f}. Más allá ya no conviene.")
+    return "".join(line + "\n" for line in out)
 
 
 def send_telegram(text: str) -> bool:
