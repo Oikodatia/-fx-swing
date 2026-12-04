@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tf: ["5min", "15min", "1h", "4h"]
+        tf: ["15min", "1h"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
