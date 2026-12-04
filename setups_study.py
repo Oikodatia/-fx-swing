@@ -179,6 +179,16 @@ def pval(r):
     return float(1 - norm.cdf(r.mean() / (r.std(ddof=1) / np.sqrt(len(r)))))
 
 
+def recent(gg):
+    """Últimos 4 años con datos (2021-2024): operaciones, acierto, R promedio y pesos por operación."""
+    g = gg[gg["y"] >= 2021]
+    r = g["r"].to_numpy(dtype=float)
+    if not len(r):
+        return {"ops": 0, "acierto": None, "R": None, "pesos": None}
+    return {"ops": len(r), "acierto": round(100 * (r > 0).mean(), 1), "R": round(r.mean(), 3),
+            "pesos": round(float((r * g["peso"].to_numpy()).mean()), 2)}
+
+
 def main() -> int:
     tf = sys.argv[1]
     raw = Path(sys.argv[2]) if len(sys.argv) > 2 else P.ROOT / "raw"
@@ -244,7 +254,8 @@ def main() -> int:
                           "pesos_op": round(float((r * gg["peso"].to_numpy()).mean()), 2),
                           "anios_pos": int((yy["mean"] > 0).sum()), "anios": int(len(yy)),
                           "r2024": round(float(gg.loc[gg["y"] == 2024, "r"].mean()), 3) if (gg["y"] == 2024).any() else None,
-                          "p": pval(r)})
+                          "p": pval(r),
+                          **{f"rec_{k}": v for k, v in recent(gg).items()}})
     out = P.ROOT / "data" / "setups"
     out.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(cells).to_csv(out / f"celdas_{tf}.csv", index=False)
