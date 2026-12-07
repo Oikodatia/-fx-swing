@@ -57,7 +57,10 @@
     "entry": 1.0841283798217773,
     "sl": 1.0872951508103328,
     "tp": 1.0777948378446662,
-    "en_operacion": false
+    "en_operacion": false,
+    "resultado": "Stop",
+    "R": -1.175,
+    "cerrada": "2026-12-07T12:00:00+00:00"
   },
   {
     "pair": "GBP/USD",
