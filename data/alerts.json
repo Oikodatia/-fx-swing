@@ -108,7 +108,10 @@
     "tp": 162.75554860121323,
     "en_operacion": false,
     "msg_id": 29,
-    "lots": 0.01
+    "lots": 0.01,
+    "resultado": "Stop",
+    "R": -1.064,
+    "cerrada": "2026-12-11T08:00:00+00:00"
   },
   {
     "pair": "GBP/USD",
