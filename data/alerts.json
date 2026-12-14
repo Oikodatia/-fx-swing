@@ -129,5 +129,20 @@
     "tp": 1.2815859698627767,
     "en_operacion": false,
     "bloqueada": "correlaci\u00f3n: ya hay 2 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY)"
+  },
+  {
+    "pair": "GBP/USD",
+    "time": "2026-12-14T04:00:00+00:00",
+    "close": 1.2891082763671875,
+    "trend": "Bajista",
+    "rsi": 31.25925806105046,
+    "atr": 0.0029687736516286105,
+    "signal": -1,
+    "entry": 1.2891082763671875,
+    "sl": 1.2935614368446304,
+    "tp": 1.2802019554123016,
+    "en_operacion": false,
+    "msg_id": 33,
+    "lots": 0.01
   }
 ]
