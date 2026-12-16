@@ -3,6 +3,7 @@ from . import config
 
 # Precio de USD/JPY para pasar a dólares pares como EUR/JPY (scan y app lo actualizan con el precio real)
 USDJPY_RATE = 150.0
+GBPUSD_RATE = 1.29  # aproximado, para pares que cotizan en libras (EUR/GBP)
 
 
 def set_usdjpy(rate: float) -> None:
@@ -19,6 +20,8 @@ def usd_per_quote(pair: str, price: float) -> float:
         return 1.0 / price
     if pair.endswith("/JPY"):
         return 1.0 / USDJPY_RATE
+    if pair.endswith("/GBP"):
+        return GBPUSD_RATE
     raise ValueError(f"No sé convertir {pair} a dólares")
 
 
