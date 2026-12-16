@@ -190,5 +190,34 @@
     "tp": 1.269612610135302,
     "en_operacion": false,
     "bloqueada": "correlaci\u00f3n: ya hay 2 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY)"
+  },
+  {
+    "pair": "GBP/USD",
+    "time": "2026-12-16T08:00:00+00:00",
+    "close": 1.2751524448394775,
+    "trend": "Bajista",
+    "rsi": 20.837540444598517,
+    "atr": 0.0028964293164009795,
+    "signal": -1,
+    "entry": 1.2751524448394775,
+    "sl": 1.279497088814079,
+    "tp": 1.2664631568902747,
+    "en_operacion": false,
+    "bloqueada": "correlaci\u00f3n: ya hay 2 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY)"
+  },
+  {
+    "pair": "EUR/JPY",
+    "time": "2026-12-16T08:00:00+00:00",
+    "close": 173.3509979248047,
+    "trend": "Bajista",
+    "rsi": 35.028728479800165,
+    "atr": 0.4095918865890027,
+    "signal": -1,
+    "entry": 173.3509979248047,
+    "sl": 173.96538575468819,
+    "tp": 172.1222222650377,
+    "en_operacion": false,
+    "msg_id": 37,
+    "lots": 0.01
   }
 ]
