@@ -9,6 +9,10 @@ PAIRS = {
     "EUR/JPY": "EURJPY=X",
 }
 
+# Pares extra (setups intradía y operaciones por tu cuenta)
+EXTRA_YF = {"EUR/GBP": "EURGBP=X", "USD/CHF": "CHF=X", "USD/CAD": "CAD=X", "AUD/USD": "AUDUSD=X",
+            "GBP/JPY": "GBPJPY=X", "AUD/JPY": "AUDJPY=X", "NZD/USD": "NZDUSD=X"}
+
 # Tamaño de 1 lote estándar (unidades). El oro es distinto: 1 lote = 100 onzas.
 CONTRACT_SIZE = {"XAU/USD": 100}
 DEFAULT_CONTRACT_SIZE = 100_000
