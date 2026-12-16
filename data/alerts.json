@@ -219,5 +219,19 @@
     "en_operacion": false,
     "msg_id": 37,
     "lots": 0.01
+  },
+  {
+    "pair": "XAU/USD",
+    "time": "2026-12-16T12:00:00+00:00",
+    "close": 3645.89990234375,
+    "trend": "Bajista",
+    "rsi": 34.81808154290786,
+    "atr": 35.721477436491185,
+    "signal": -1,
+    "entry": 3645.89990234375,
+    "sl": 3699.4821184984867,
+    "tp": 3538.7354700342767,
+    "en_operacion": false,
+    "bloqueada": "correlaci\u00f3n: ya hay 3 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY, GBP/USD)"
   }
 ]
