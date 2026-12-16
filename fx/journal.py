@@ -92,7 +92,8 @@ def answer_button(cb_id: str, text: str) -> None:
 
 
 def parse_numbers(text: str, alert: dict) -> dict | None:
-    """Respuesta a una alerta: 'entrada stop objetivo lote' (lo que falte se toma de la alerta)."""
+    """Respuesta a una alerta: solo precios. Con 3 precios el orden no importa (entrada, stop y objetivo se deducen
+    por la dirección de la alerta); un 4.º número chico es el lote. Con 1 precio: solo la entrada."""
     words = re.split(r"[\s,;]+", text.lower())
     labeled, free, key = {}, [], None
     for w in words:
@@ -112,16 +113,25 @@ def parse_numbers(text: str, alert: dict) -> dict | None:
             if key:
                 labeled[key], key = v, None
             else:
-                free.append(v)
+                free.append((v, w))
+    d = alert["signal"]
+    if not any(k in labeled for k in ("entry", "sl", "tp")) and len(free) >= 3:
+        if len(free) > 3:
+            lot = next((x for x in free if x[0] < 10 and "." in x[1] and len(x[1].split(".")[1]) <= 2), None)
+            if lot:
+                free.remove(lot)
+                labeled.setdefault("lots", lot[0])
+        p = sorted(v for v, _ in free[:3])
+        labeled.update(dict(zip(("sl", "entry", "tp") if d == 1 else ("tp", "entry", "sl"), p)))
+        free = free[3:]
     for k in ("entry", "sl", "tp", "lots"):
         if k not in labeled and free:
-            labeled[k] = free.pop(0)
+            labeled[k] = free.pop(0)[0]
     if not labeled:
         return None
-    op = {"pair": alert["pair"], "dir": alert["signal"], "entry": labeled.get("entry", alert["entry"]),
+    op = {"pair": alert["pair"], "dir": d, "entry": labeled.get("entry", alert["entry"]),
           "sl": labeled.get("sl", alert["sl"]), "tp": labeled.get("tp", alert["tp"]),
           "lots": labeled.get("lots", alert.get("lots", 0.01))}
-    d = op["dir"]
     if (op["sl"] - op["entry"]) * d >= 0 or (op["tp"] - op["entry"]) * d <= 0:
         return None
     return op
@@ -354,15 +364,23 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
             continue
         if kind == "respuesta":
             a = find_alert(alerts, msg_id=c["reply_id"])
+            extra = {}
             if not a:
-                continue  # respuesta a otro mensaje del bot: se ignora
+                s = next((x for x in _load(DATA / "setups_log.json", []) if x.get("msg_id") == c["reply_id"]), None)
+                if not s:
+                    continue  # respuesta a otro mensaje del bot: se ignora
+                a = {"pair": s["pair"], "signal": s["side"], "entry": round(s["entry"], 5), "sl": round(s["sl"], 5),
+                     "tp": round(s["tp"], 5), "lots": 0.01}
+                extra = {"setup_vela": s["vela"],
+                         "grupo": "intradia_1h" if s.get("setup", "").startswith("1h") else "intradia_15m"}
             op = parse_numbers(c["text"], a)
             if not op:
                 if not re.search(r"\d", c["text"]):
                     continue  # comentario sin precios: se ignora
-                send("No entendí tus precios. Responde a la alerta con: entrada stop objetivo lote (ejemplo: 1.08410 1.08602 1.08279 0.01)")
+                send("No entendí tus precios. Responde a la alerta solo con tus 3 precios (entrada, stop y objetivo, en cualquier orden). Ejemplo: 1.08410 1.08602 1.08279")
                 continue
-            register(op, ops, c["quien"], c["date"], a)
+            op.update(extra)
+            register(op, ops, c["quien"], c["date"], None if extra else a)
             send(describe_op(op))
             continue
         cmd = c["text"].split()[0].split("@")[0].lower()
