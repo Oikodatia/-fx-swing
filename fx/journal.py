@@ -77,7 +77,7 @@ def fetch_commands(state: dict) -> list[dict]:
                 "quien": m.get("from", {}).get("first_name", "?")}
         if reply.get("from", {}).get("is_bot") and not text.startswith("/"):
             out.append({**item, "kind": "respuesta", "reply_id": reply.get("message_id")})
-        elif text.startswith("/"):
+        elif text.startswith("/") or re.match(r"(compr|vend|vent|buy|sell|cerr)", text.lower()):
             out.append({**item, "kind": "comando"})
     return out
 
@@ -128,9 +128,17 @@ def parse_numbers(text: str, alert: dict) -> dict | None:
 
 
 def parse_op(text: str) -> dict | None:
-    words = re.split(r"[\s,]+", text.lower().replace("@", " @"))
-    words = [w for w in words[1:] if not w.startswith("@")]
-    d = 1 if any(w in ("compra", "buy", "long") for w in words) else -1 if any(w in ("venta", "sell", "short") for w in words) else 0
+    """Registra una operación. Acepta el formato con etiquetas o solo números en cualquier orden:
+      /op venta eurusd 1.08396 sl 1.08602 tp 1.08279 lote 0.01
+      compré usdjpy 161.72 161.55 162.03 0.02   (stop y objetivo se deducen de compra/venta; lote opcional)"""
+    t = text.lower().replace("@", " @")
+    for a, b in (("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u")):
+        t = t.replace(a, b)
+    words = [w for w in re.split(r"[\s,;]+", t) if w and not w.startswith("@")]
+    if words and words[0].startswith("/"):
+        words = words[1:]
+    d = (1 if any(w.startswith(("compr", "buy", "long")) for w in words)
+         else -1 if any(w.startswith(("vend", "vent", "sell", "short")) for w in words) else 0)
     pair = next((ALIASES[w] for w in words if w in ALIASES), None)
     labeled, free, key = {}, [], None
     for w in words:
@@ -151,11 +159,22 @@ def parse_op(text: str) -> dict | None:
                 labeled[key] = v
                 key = None
             else:
-                free.append(v)
+                free.append((v, w))
+    if not d or not pair:
+        return None
+    if not any(k in labeled for k in ("entry", "sl", "tp")) and len(free) >= 3:
+        if len(free) > 3:
+            lot = next((x for x in free if x[0] < 10 and "." in x[1] and len(x[1].split(".")[1]) <= 2), None)
+            if lot:
+                free.remove(lot)
+                labeled.setdefault("lots", lot[0])
+        p = sorted(v for v, _ in free[:3])
+        labeled.update(dict(zip(("sl", "entry", "tp") if d == 1 else ("tp", "entry", "sl"), p)))
+        free = free[3:]
     for k in ("entry", "sl", "tp", "lots"):
         if k not in labeled and free:
-            labeled[k] = free.pop(0)
-    if not d or not pair or not all(k in labeled for k in ("entry", "sl", "tp")):
+            labeled[k] = free.pop(0)[0]
+    if not all(k in labeled for k in ("entry", "sl", "tp")):
         return None
     labeled.setdefault("lots", 0.01)
     e, sl, tp = labeled["entry"], labeled["sl"], labeled["tp"]
@@ -195,6 +214,8 @@ def describe_op(op: dict) -> str:
         tol = 0.05 * abs(s["entry"] - s["sl"])
         if abs(op["sl"] - s["sl"]) > tol or abs(op["tp"] - s["tp"]) > tol:
             lines.append("ℹ️ Tu stop u objetivo son distintos a los sugeridos.")
+    elif op.get("setup_vela"):
+        lines.append("🎯 Sigue la señal intradía. Te aviso 🧭 cuándo conviene mover el stop o salir.")
     else:
         lines.append("ℹ️ Operación por tu cuenta (no hubo señal de la app en las últimas 24h).")
     return "\n".join(lines)
@@ -277,10 +298,38 @@ def find_alert(alerts: list[dict], key: str | None = None, msg_id=None) -> dict 
 
 def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
     state, ops = _load(STATE, {}), _load(JOURNAL, [])
+    if not state.get("menu"):
+        try:
+            requests.post(f"https://api.telegram.org/bot{os.environ.get('TELEGRAM_TOKEN')}/setMyCommands", timeout=10, json={"commands": [
+                {"command": "op", "description": "Registrar: compra usdjpy 161.72 161.55 162.03"},
+                {"command": "sl", "description": "Moví mi stop: /sl usdjpy 161.90"},
+                {"command": "tp", "description": "Moví mi objetivo: /tp usdjpy 162.50"},
+                {"command": "cerrar", "description": "La cerré: /cerrar usdjpy 161.95"},
+                {"command": "mis", "description": "Cómo voy"}]})
+            state["menu"] = 1
+        except Exception:
+            pass
     for c in fetch_commands(state):
         kind = c.get("kind", "comando")
         if kind == "boton":
             action, _, key = c["text"].partition("|")
+            if action == "st":
+                pair_k, _, vela = key.partition("|")
+                s = next((x for x in reversed(_load(DATA / "setups_log.json", []))
+                          if x["pair"].replace("/", "") == pair_k and str(x["vela"])[:16] == vela), None)
+                if not s:
+                    answer_button(c["cb_id"], "No encontré esa alerta.")
+                    continue
+                if any(o.get("setup_vela") == s["vela"] and o["pair"] == s["pair"] and o["quien"] == c["quien"] for o in ops):
+                    answer_button(c["cb_id"], "Ya estaba registrada.")
+                    continue
+                op = {"pair": s["pair"], "dir": s["side"], "entry": round(s["entry"], 5), "sl": round(s["sl"], 5),
+                      "tp": round(s["tp"], 5), "lots": 0.01, "setup_vela": s["vela"],
+                      "grupo": "intradia_1h" if s.get("setup", "").startswith("1h") else "intradia_15m"}
+                register(op, ops, c["quien"], max(c["date"], now - pd.Timedelta(minutes=10)), None)
+                answer_button(c["cb_id"], "Registrada ✅")
+                send(describe_op(op))
+                continue
             a = find_alert(alerts, key=key)
             if not a:
                 answer_button(c["cb_id"], "No encontré esa alerta.")
@@ -317,10 +366,12 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
             send(describe_op(op))
             continue
         cmd = c["text"].split()[0].split("@")[0].lower()
+        if not cmd.startswith("/"):
+            cmd = "/cerrar" if cmd.startswith("cerr") else "/op"
         if cmd == "/op":
             op = parse_op(c["text"])
             if not op:
-                send("No entendí la operación. Ejemplo: /op venta eurusd 1.08396 sl 1.08602 tp 1.08279 lote 0.01")
+                send("No entendí la operación. Escríbela así (precios en cualquier orden, lote opcional):\ncompra usdjpy 161.72 161.55 162.03 0.02\n(entrada, stop y objetivo)")
                 continue
             register(op, ops, c["quien"], c["date"], match_signal(op, alerts, c["date"]))
             send(describe_op(op))
