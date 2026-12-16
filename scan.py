@@ -199,6 +199,13 @@ def main() -> int:
     except Exception as exc:
         print(f"[aviso] Mensaje diario falló: {exc}")
 
+    # 4d) Gestión de operaciones abiertas (cuándo mover el stop o cerrar)
+    try:
+        from fx import manager
+        manager.run(send_telegram, now, usd_mxn())
+    except Exception as exc:
+        print(f"[aviso] Gestión falló: {exc}")
+
     # 5) Revisión mensual automática (o forzada con REVISION=true)
     import review
     if os.environ.get("REVISION", "").lower() == "true" or review.is_due(now):
