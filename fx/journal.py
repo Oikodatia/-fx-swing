@@ -29,7 +29,7 @@ STATE = DATA / "journal_state.json"
 REPORT_EVERY = pd.Timedelta(days=14)
 
 ALIASES = {"oro": "XAU/USD", "gold": "XAU/USD", "xau": "XAU/USD", "xauusd": "XAU/USD"}
-for _p in config.PAIRS:
+for _p in list(config.PAIRS) + list(getattr(config, "EXTRA_YF", {})):
     ALIASES[_p.replace("/", "").lower()] = _p
     ALIASES[_p.lower()] = _p
 
@@ -213,7 +213,7 @@ def evaluate(op: dict, h1: pd.DataFrame) -> dict | None:
 
 
 def close_fields(op: dict, exit_price: float) -> dict:
-    risk = abs(op["entry"] - op["sl"])
+    risk = abs(op["entry"] - op.get("sl0", op["sl"]))
     return {"R": round((exit_price - op["entry"]) * op["dir"] / risk, 3),
             "usd": round(pnl_usd(op["pair"], op["dir"], op["entry"], exit_price, op["lots"]), 2)}
 
@@ -228,7 +228,8 @@ def summary(ops: list[dict], alerts: list[dict]) -> str:
     if len(closed):
         w = (closed["usd"] > 0).sum()
         lines.append(f"Ganadas {w} | Perdidas {len(closed) - w} | Resultado ${closed['usd'].sum():+,.2f} ({closed['R'].sum():+.1f}R)")
-    rr = (df["tp"] - df["entry"]).abs() / (df["entry"] - df["sl"]).abs()
+    sl_ref = df["sl0"].fillna(df["sl"]) if "sl0" in df else df["sl"]
+    rr = (df["tp"] - df["entry"]).abs() / (df["entry"] - sl_ref).abs()
     lines.append(f"Relación riesgo/beneficio promedio que eliges: 1:{rr.mean():.2f} (la app usa 1:{config.STRATEGY['tp_r']:g})")
     seg = df[df["senal"].notna()] if "senal" in df else df.iloc[0:0]
     own = df[df["senal"].isna()] if "senal" in df else df
@@ -254,6 +255,7 @@ def summary(ops: list[dict], alerts: list[dict]) -> str:
 
 # ---------------- ciclo principal (lo llama scan.py) ----------------
 def register(op: dict, ops: list[dict], quien: str, when: pd.Timestamp, sig: dict | None) -> dict:
+    op.setdefault("sl0", op["sl"])
     op.update({"id": len(ops) + 1, "quien": quien, "abierta": when.isoformat()})
     op["gain_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["tp"], op["lots"]), 2)
     op["loss_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["sl"], op["lots"]), 2)
@@ -332,6 +334,20 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
                 continue
             target.update({"resultado": "Manual", "salida": price, "cerrada": c["date"].isoformat(), **close_fields(target, price)})
             send(f"🔒 Cerrada {target['pair']} en {price}: ${target['usd']:+,.2f} ({target['R']:+.2f}R)")
+        elif cmd in ("/sl", "/tp"):
+            words = c["text"].lower().split()[1:]
+            pair = next((ALIASES[w] for w in words if w in ALIASES), None)
+            price = next((float(w) for w in words if re.fullmatch(r"\d+(\.\d+)?", w)), None)
+            target = next((o for o in reversed(ops) if o["pair"] == pair and not o.get("resultado")), None)
+            if not target or price is None:
+                send(f"Para mover tu {cmd[1:].upper()}: {cmd} usdjpy 161.90 (par y nuevo precio)")
+                continue
+            if cmd == "/sl":
+                target.setdefault("sl0", target["sl"])
+                target["sl"] = price
+            else:
+                target["tp"] = price
+            send(f"✏️ {target['pair']}: {cmd[1:].upper()} actualizado a {price}. Sigo vigilando la operación.")
         elif cmd in ("/mis", "/bitacora", "/resumen"):
             send(summary(ops, alerts))
 
@@ -340,7 +356,7 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
         if op.get("resultado"):
             continue
         try:
-            res = evaluate(op, h1_loader(config.PAIRS[op["pair"]]))
+            res = evaluate(op, h1_loader(config.PAIRS.get(op["pair"]) or config.EXTRA_YF[op["pair"]]))
         except Exception as exc:
             print(f"[aviso] bitácora {op['pair']}: {exc}")
             continue
