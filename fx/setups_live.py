@@ -93,6 +93,8 @@ def message(s, row, prob):
              f"⏱ Si en {hrs} h no toca ninguno, cierra a mercado.",
              f"⚠️ No entres si el spread en FxPro es mayor a {s['spread']:.1f} pips o si el precio ya se movió más de "
              f"{0.2 * sl_p:.0f} pips desde la entrada.",
+             f"📝 Si la tomas, regístrala para que te avise cuándo mover el SL o salir:\n"
+             f"/op {'compra' if side == 1 else 'venta'} {pair.replace('/', '').lower()} {entry:.{d}f} sl {sl:.{d}f} tp {tp:.{d}f} lote 0.01",
              "",
              "💰 Con 0.01 lote:"]
     for cap in TIERS:
