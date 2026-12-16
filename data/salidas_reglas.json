@@ -1,0 +1,60 @@
+{
+  "swing": [
+    {
+      "regla": "trail_libre",
+      "prm": {
+        "a": 1.0,
+        "k": 1.5
+      },
+      "mejora": 0.079
+    }
+  ],
+  "intradia_15m": [
+    {
+      "regla": "be",
+      "prm": {
+        "x": 0.5
+      },
+      "mejora": 0.01
+    },
+    {
+      "regla": "trail",
+      "prm": {
+        "a": 0.5,
+        "k": 0.5
+      },
+      "mejora": 0.029
+    },
+    {
+      "regla": "trail_libre",
+      "prm": {
+        "a": 1.0,
+        "k": 0.75
+      },
+      "mejora": 0.027
+    },
+    {
+      "regla": "parcial",
+      "prm": {
+        "x": 0.5
+      },
+      "mejora": 0.027
+    },
+    {
+      "regla": "modelo",
+      "prm": {
+        "margin": 0.1
+      },
+      "mejora": 0.058
+    }
+  ],
+  "intradia_1h": [
+    {
+      "regla": "modelo",
+      "prm": {
+        "margin": 0.25
+      },
+      "mejora": 0.026
+    }
+  ]
+}
