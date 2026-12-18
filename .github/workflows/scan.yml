@@ -45,6 +45,8 @@ jobs:
         run: python scan.py
 
       - name: Guardar historial de alertas
+        continue-on-error: true
+        timeout-minutes: 3
         run: |
           git config user.name "escaner-bot"
           git config user.email "escaner-bot@users.noreply.github.com"
