@@ -23,5 +23,27 @@
     "avisos": {
       "sl_sugerido": 173.22657442060648
     }
+  },
+  {
+    "pair": "USD/CHF",
+    "dir": 1,
+    "entry": 0.86677,
+    "sl": 0.86619,
+    "tp": 0.86763,
+    "lots": 0.01,
+    "setup_vela": "2026-12-20 20:15:00+00:00",
+    "grupo": "intradia_15m",
+    "sl0": 0.86619,
+    "id": 2,
+    "quien": "Gerardo",
+    "abierta": "2026-12-21T14:10:38.924600+00:00",
+    "gain_usd": 0.99,
+    "loss_usd": -0.67,
+    "senal": null,
+    "resultado": "Stop",
+    "salida": 0.86619,
+    "cerrada": "2026-12-21T15:00:00+00:00",
+    "R": -1.0,
+    "usd": -0.67
   }
 ]
