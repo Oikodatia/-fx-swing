@@ -1,10 +1,10 @@
-"""Gestión de operaciones abiertas: cada 5 minutos revisa las operaciones de la bitácora y avisa cuándo
-mover el stop o cerrar, con las reglas que mejoraron el resultado en el estudio data/salidas.md (2020-2024 fuera
-de muestra):
-  - Swing 4h: stop que sigue al precio sin objetivo (se activa en +1R, a 1.5R del máximo alcanzado).
-  - Intradía 15m: modelo "¿seguir o cerrar?" (cierra si seguir vale 0.1R menos que cerrar ya).
-  - Intradía 1h: mismo modelo con margen 0.25R.
-Las operaciones se registran con /op o con el botón ✅ de las alertas. Si mueves el stop, avísalo con /sl.
+"""Tarjeta de gestión: una por operación, se actualiza sola cada 5 minutos.
+
+Muestra cuánto llevas, la mejor acción ahora (seguir / mover el SL / cerrar), la probabilidad desde ese punto de
+llegar al TP, cerrar por tiempo o tocar el SL, y cuántos pesos esperas con cada opción. Modelo: data/models/gestor.pkl
+(prob_study.py). Si la política del modelo no pasó la prueba 2020-2024, la acción sale de las reglas ya validadas
+(data/salidas.md) y el modelo solo se usa para mostrar probabilidades.
+Avisa con un mensaje corto solo cuando cambia la mejor acción.
 """
 import json
 import pickle
@@ -13,20 +13,24 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config
-from .notify import decimals
+from . import config, flow
 from .risk import pnl_usd
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 JOURNAL = DATA / "journal.json"
-MODEL = DATA / "models" / "exits.pkl"
+GESTOR = DATA / "models" / "gestor.pkl"
+EXITS = DATA / "models" / "exits.pkl"
 SETUPS_LOG = DATA / "setups_log.json"
 GROUPS = {
-    "swing": {"name": "Swing 4h", "bar": "1h", "period": "60d", "T": 120, "span": 80, "rule": "trail", "a": 1.0, "k": 1.5},
-    "intradia_15m": {"name": "Intradía 15m", "bar": "5m", "period": "30d", "T": 48, "span": 60, "rule": "modelo", "margin": 0.1},
-    "intradia_1h": {"name": "Intradía 1h", "bar": "5m", "period": "30d", "T": 192, "span": 240, "rule": "modelo", "margin": 0.25},
+    "swing": {"name": "Swing 4h", "bar": "1h", "period": "60d", "T": 120, "span": 80},
+    "intradia_15m": {"name": "Intradía 15m", "bar": "5m", "period": "30d", "T": 48, "span": 60, "old_margin": 0.1},
+    "intradia_1h": {"name": "Intradía 1h", "bar": "5m", "period": "30d", "T": 192, "span": 240, "old_margin": 0.25},
 }
-FEATS = ["cur", "mfe", "mae", "frac", "ema_d", "ema_s", "m", "atr_r"]
+CALIB = {  # probabilidad de TP del modelo → frecuencia real 2020-2024 (data/gestor.md)
+    "swing": ([0, .05, .15, .25, .35, .45, .55, .65, .82, 1], [0, .17, .22, .29, .34, .37, .40, .50, .63, .70]),
+    "intradia_1h": ([0, .07, .15, .25, .35, .45, .55, .65, .80, 1], [0, .11, .19, .27, .34, .43, .49, .56, .71, .80]),
+}
+OLD_FEATS = ["cur", "mfe", "mae", "frac", "ema_d", "ema_s", "m", "atr_r"]
 
 
 def _load(path, default):
@@ -36,8 +40,12 @@ def _load(path, default):
         return default
 
 
-def yf_symbol(pair):
-    return config.PAIRS.get(pair) or config.EXTRA_YF.get(pair)
+def _pickle(path):
+    try:
+        with open(path, "rb") as fh:
+            return pickle.load(fh)
+    except Exception:
+        return None
 
 
 def _bars(symbol, interval, period):
@@ -54,7 +62,8 @@ def _bars(symbol, interval, period):
 
 
 def classify(op, setups, h1):
-    """Grupo de la operación: la señal que siguió o, si es por su cuenta, el tamaño del stop frente al ATR de 1h."""
+    if op.get("grupo"):
+        return op["grupo"]
     t = pd.Timestamp(op["abierta"])
     for s in setups:
         st = pd.Timestamp(s["entrada_t"]) + pd.Timedelta(hours=5)
@@ -78,17 +87,146 @@ def state(op, df, g):
     adv = ((seg["low"] - entry) if d == 1 else (entry - seg["high"])) / risk
     close = float(seg["close"].iloc[-1])
     ema_d = (df["close"] - ema) * d / risk
-    ema_s = float(np.sign(ema_d.iloc[-1] - ema_d.iloc[-6])) if len(ema_d) > 6 else 0.0
-    return {"cur": (close - entry) * d / risk, "mfe": float(fav.max()), "mae": float(adv.min()),
-            "frac": (len(seg) - 1) / g["T"], "ema_d": float(ema_d.iloc[-1]), "ema_s": ema_s,
-            "m": abs(op["tp"] - entry) / risk, "atr_r": risk / entry * 1e4, "price": close, "risk": risk, "k": len(seg)}
+    cur = (close - entry) * d / risk
+    stop = (op["sl"] - entry) * d / risk
+    return {"cur": cur, "mfe": float(fav.max()), "mae": float(adv.min()), "frac": (len(seg) - 1) / g["T"],
+            "ema_d": float(ema_d.iloc[-1]), "ema_s": float(np.sign(ema_d.iloc[-1] - ema_d.iloc[-6])) if len(ema_d) > 6 else 0.0,
+            "m": abs(op["tp"] - entry) / risk, "atr_r": risk / entry * 1e4, "stop": stop, "gap": cur - stop,
+            "price": close, "risk": risk, "k": len(seg)}
 
 
-def pesos(op, price, usdmxn):
+def pesos_R(op, usdmxn):
     try:
-        return pnl_usd(op["pair"], op["dir"], op["entry"], price, op.get("lots", 0.01)) * usdmxn
+        return abs(pnl_usd(op["pair"], op["dir"], op["entry"], op.get("sl0", op["sl"]), op.get("lots", 0.01))) * usdmxn
     except Exception:
         return None
+
+
+def candidates(cur, mfe):
+    return [c for c in {-1.0, -0.5, 0.0, round(cur - 0.5, 3), round(cur - 1.0, 3), round(mfe - 1.5, 3)} if c >= -1.0]
+
+
+def decide(op, st, grp, gestor, exits_old):
+    """Devuelve dict con probabilidades, valores esperados (en R) y la mejor acción."""
+    g = GROUPS[grp]
+    out = {"probs": None, "ev_close": st["cur"], "ev_keep": None, "ev_move": None, "move_to": None, "accion": "seguir",
+           "fuente": "modelo"}
+    model = (gestor or {}).get("models", {}).get(grp)
+    feats = (gestor or {}).get("feats")
+    margin = (gestor or {}).get("margin", 0.05)
+    if model:
+        x = np.array([[st[f] for f in feats]], dtype=float)
+        pr = np.zeros(3)
+        pr[model["clf"].classes_] = model["clf"].predict_proba(x)[0]
+        if grp in CALIB:  # el modelo se pasa de optimista en probabilidades altas: se corrige con la prueba 2020-2024
+            xs, ys = CALIB[grp]
+            new = float(np.interp(pr[0], xs, ys))
+            rest = pr[1] + pr[2]
+            pr = np.array([new, pr[1] / rest * (1 - new), pr[2] / rest * (1 - new)]) if rest > 0 else pr
+        out["probs"] = pr
+        keep = float(model["reg"].predict(x)[0])
+        out["ev_keep"] = keep
+        best, best_s = keep, None
+        for s in candidates(st["cur"], st["mfe"]):
+            if s > st["stop"] + 0.05 and s < st["cur"] - 0.1:
+                xs = x.copy()
+                xs[0, feats.index("stop")], xs[0, feats.index("gap")] = s, st["cur"] - s
+                v = float(model["reg"].predict(xs)[0])
+                if v > best:
+                    best, best_s = v, s
+        if best_s is not None:
+            out["ev_move"], out["move_to"] = best, best_s
+        if model.get("politica_pasa"):
+            if st["cur"] > max(best, keep) + margin:
+                out["accion"] = "cerrar"
+            elif best_s is not None and best > keep + margin:
+                out["accion"] = "mover"
+            return out
+    # reglas validadas en data/salidas.md
+    out["fuente"] = "regla"
+    if grp == "swing":
+        s = st["mfe"] - 1.5
+        if st["mfe"] >= 1.0 and s > st["stop"] + 0.25 and s < st["cur"] - 0.1:
+            out["accion"], out["move_to"] = "mover", s
+            if model:
+                xs = np.array([[st[f] for f in feats]], dtype=float)
+                xs[0, feats.index("stop")], xs[0, feats.index("gap")] = s, st["cur"] - s
+                out["ev_move"] = float(model["reg"].predict(xs)[0])
+    elif exits_old and grp in exits_old.get("models", {}):
+        xo = np.array([[st[f] for f in OLD_FEATS]], dtype=float)
+        pred = float(exits_old["models"][grp].predict(xo)[0])
+        if pred < st["cur"] - g["old_margin"]:
+            out["accion"] = "cerrar"
+    return out
+
+
+def bar(pr, n=10):
+    a = int(round(pr[0] * n))
+    c = int(round(pr[2] * n))
+    b = max(0, n - a - c)
+    return "🟩" * a + "⬜" * b + "🟥" * c
+
+
+def money(v):
+    return f"{v:+,.0f} pesos" if v is not None else ""
+
+
+def card(op, st, dec, grp, usdmxn, now):
+    pair, d = op["pair"], op["dir"]
+    rp = pesos_R(op, usdmxn)
+    P = (lambda r: r * rp) if rp else (lambda r: None)
+    price_sl = lambda s: op["entry"] + d * s * st["risk"]
+    side_word = "Sube" if d == 1 else "Baja"
+    lines = [f"📊 {pair} · {'COMPRA' if d == 1 else 'VENTA'} · {op.get('lots', 0.01):.2f} · {op.get('quien', '')}",
+             f"Entrada {flow.fmt(pair, op['entry'])} → ahora {flow.fmt(pair, st['price'])}",
+             f"💰 {money(P(st['cur']))} ({st['cur']:+.2f}R)", ""]
+    a = dec["accion"]
+    if st["k"] >= GROUPS[grp]["T"]:
+        a = "tiempo"
+    if a == "mover":
+        s = dec["move_to"]
+        lock = P(s)
+        lines.append(f"👉 LO MEJOR AHORA: {side_word.lower()} tu SL a {flow.fmt(pair, price_sl(s))}")
+        if lock is not None:
+            lines.append(f"   {'aseguras' if s > 0 else 'si se regresa pierdes'} {abs(lock):,.0f} pesos"
+                         + ("" if s > 0 else f" en vez de {abs(P(-1)):,.0f}"))
+    elif a == "cerrar":
+        lines.append("👉 LO MEJOR AHORA: 🔒 cierra la operación")
+    elif a == "tiempo":
+        lines.append("👉 LO MEJOR AHORA: 🔒 cierra (ya pasó el tiempo de esta operación)")
+    else:
+        lines.append("👉 LO MEJOR AHORA: ✋ sigue igual, no muevas nada")
+    if dec["probs"] is not None:
+        pr = dec["probs"]
+        lines += ["", "Probabilidad desde aquí:", bar(pr),
+                  f"TP {pr[0]:.0%} · cierre por tiempo {pr[1]:.0%} · SL {pr[2]:.0%}"]
+    if rp:
+        lines += ["", "Si llega al TP: " + money(P(abs(op["tp"] - op["entry"]) / st["risk"])),
+                  "Si toca tu SL: " + money(P(st["stop"]))]
+    if dec["fuente"] == "regla":
+        lines.append("ℹ️ La acción sigue la regla probada con 2020–2024.")
+    lines += ["", f"SL {flow.fmt(pair, op['sl'])} · TP {flow.fmt(pair, op['tp'])} · "
+                  f"⏱ {now.tz_convert('America/Mexico_City'):%H:%M}"]
+    rows = []
+    if a == "mover":
+        rows.append([(f"✅ Ya {'subí' if d == 1 else 'bajé'} el SL a {flow.fmt(pair, price_sl(dec['move_to']))}",
+                      f"g|m|{op['id']}|{price_sl(dec['move_to']):.{flow.dec(pair)}f}")])
+    rows.append([("🔒 Ya la cerré", f"g|x|{op['id']}")])
+    key = a if a != "mover" else f"mover:{flow.fmt(pair, price_sl(dec['move_to']))}"
+    return "\n".join(lines), rows, key
+
+
+def final_card(op, usdmxn=19.5):
+    pair = op["pair"]
+    pesos = op.get("usd", 0) * usdmxn
+    icon = "✅" if pesos > 0 else "❌"
+    txt = (f"{icon} {pair} · {'COMPRA' if op['dir'] == 1 else 'VENTA'} · cerrada ({op.get('resultado', '')})\n"
+           f"Entrada {flow.fmt(pair, op['entry'])} → salida {flow.fmt(pair, op.get('salida', op['entry']))}\n"
+           f"💰 {pesos:+,.0f} pesos ({op.get('R', 0):+.2f}R)")
+    sug = op.get("avisos", {}).get("sugerencias", 0)
+    if sug:
+        txt += f"\n🧭 El gestor te dio {sug} sugerencia{'s' if sug > 1 else ''} durante la operación."
+    return bool(op.get("card_id")) and flow.edit(op["card_id"], txt)
 
 
 def run(send, now, usdmxn=19.5):
@@ -96,16 +234,12 @@ def run(send, now, usdmxn=19.5):
     open_ops = [o for o in ops if not o.get("resultado")]
     if not open_ops:
         return
-    pack = None
-    if MODEL.exists():
-        with open(MODEL, "rb") as fh:
-            pack = pickle.load(fh)
+    gestor, exits_old = _pickle(GESTOR), _pickle(EXITS)
     setups = _load(SETUPS_LOG, [])
-    cache = {}
-    changed = False
+    cache, changed = {}, False
     for op in open_ops:
         try:
-            sym = yf_symbol(op["pair"])
+            sym = config.PAIRS.get(op["pair"]) or config.EXTRA_YF.get(op["pair"])
             if not sym:
                 continue
             if (sym, "1h") not in cache:
@@ -113,57 +247,36 @@ def run(send, now, usdmxn=19.5):
             h1 = cache[(sym, "1h")]
             if h1.empty:
                 continue
-            grp = op.get("grupo") or classify(op, setups, h1)
+            grp = classify(op, setups, h1)
             if op.get("grupo") != grp:
                 op["grupo"], changed = grp, True
             g = GROUPS[grp]
             if (sym, g["bar"]) not in cache:
                 cache[(sym, g["bar"])] = _bars(sym, g["bar"], g["period"])
-            df = cache[(sym, g["bar"])]
+            df = cache[(sym, g["bar"])].copy()
+            if op["pair"].startswith("XAU"):
+                off = flow.gold_offset() or op.get("offset", 0.0)
+                df[["high", "low", "close"]] -= off
             st = state(op, df, g)
             if not st:
                 continue
-            dec = decimals(op["pair"])
-            d, risk = op["dir"], st["risk"]
-            now_mx = pesos(op, st["price"], usdmxn)
-            head = (f"🧭 Gestión · {op['pair']} {'COMPRA' if d == 1 else 'VENTA'} ({g['name']}) · "
-                    f"vas {st['cur']:+.2f}R" + (f" ({now_mx:+,.0f} pesos)" if now_mx is not None else "")
-                    + f" · precio {st['price']:.{dec}f}")
-            avisos = op.setdefault("avisos", {})
-            # tiempo máximo
-            if st["k"] >= g["T"] and not avisos.get("tiempo"):
-                send(head + f"\n⏱ Ya pasó el tiempo máximo de esta operación. Lo validado es cerrar a mercado.")
-                avisos["tiempo"], changed = now.isoformat(), True
-                continue
-            if g["rule"] == "trail" and st["mfe"] >= g["a"]:
-                new_sl = op["entry"] + d * (st["mfe"] - g["k"]) * risk
-                ref = avisos.get("sl_sugerido", op["sl"])
-                if (new_sl - ref) * d >= 0.25 * risk and (new_sl - op["sl"]) * d > 0:
-                    lock = pesos(op, new_sl, usdmxn)
-                    first = "sl_sugerido" not in avisos
-                    msg = head + f"\n👉 Sube tu SL a {new_sl:.{dec}f}"
-                    if lock is not None:
-                        msg += (f" (aseguras {lock:+,.0f} pesos)" if lock > 0 else
-                                f" (si se regresa pierdes {abs(lock):,.0f} pesos en vez de "
-                                f"{abs(pesos(op, op.get('sl0', op['sl']), usdmxn)):,.0f})")
-                    if first:
-                        msg += ("\n📈 En swing lo que más rindió (2020–2024) fue dejar correr la ganancia: "
-                                "quita el TP o súbelo y ve subiendo el SL con estos avisos.")
-                    msg += f"\nSi lo moviste, avísame: /sl {op['pair'].replace('/', '').lower()} {new_sl:.{dec}f}"
-                    send(msg)
-                    avisos["sl_sugerido"], changed = new_sl, True
-            elif g["rule"] == "modelo" and pack and grp in pack["models"]:
-                x = np.array([[st[f] for f in FEATS]], dtype=float)
-                pred = float(pack["models"][grp].predict(x)[0])
-                op["modelo"] = {"seguir_R": round(pred, 3), "cerrar_R": round(st["cur"], 3), "hora": now.isoformat()}
-                changed = True
-                if pred < st["cur"] - g["margin"] and st["k"] >= 1 and not avisos.get("cierre"):
-                    keep = pesos(op, op["entry"] + d * pred * risk, usdmxn)
-                    send(head + f"\n👉 Sugerencia: CERRAR ahora."
-                         f"\nSeguir vale en promedio {pred:+.2f}R" + (f" ({keep:+,.0f} pesos)" if keep is not None else "")
-                         + f" y cerrar te da {st['cur']:+.2f}R. Esta regla mejoró el resultado en 2020–2024."
-                         f"\nSi cierras: /cerrar {op['pair'].replace('/', '').lower()} {st['price']:.{dec}f}")
-                    avisos["cierre"], changed = now.isoformat(), True
+            dec = decide(op, st, grp, gestor, exits_old)
+            text, rows, key = card(op, st, dec, grp, usdmxn, now)
+            if not op.get("card_id"):
+                op["card_id"] = flow.send(text, rows)
+                op["card_txt"], changed = text, True
+            elif op.get("card_txt") != text:
+                if flow.edit(op["card_id"], text, rows):
+                    op["card_txt"], changed = text, True
+            av = op.setdefault("avisos", {})
+            if key != av.get("accion"):
+                if key != "seguir":
+                    first = text.split("\n")[0].replace("📊 ", "")
+                    act_line = next(l for l in text.split("\n") if l.startswith("👉"))
+                    flow.send(f"🔔 {first}\n{act_line.replace('👉 LO MEJOR AHORA: ', '')}\nMira tu tarjeta ☝️",
+                              reply_to=op["card_id"])
+                    av["sugerencias"] = av.get("sugerencias", 0) + 1
+                av["accion"], changed = key, True
         except Exception as exc:
             print(f"[aviso] gestión {op.get('pair')}: {exc}")
     if changed:

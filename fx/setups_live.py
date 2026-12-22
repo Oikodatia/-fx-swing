@@ -93,7 +93,7 @@ def message(s, row, prob):
              f"⏱ Si en {hrs} h no toca ninguno, cierra a mercado.",
              f"⚠️ No entres si el spread en FxPro es mayor a {s['spread']:.1f} pips o si el precio ya se movió más de "
              f"{0.2 * sl_p:.0f} pips desde la entrada.",
-             "📝 ¿La tomaste? Toca ✅ abajo. Si entraste con otros precios, RESPONDE a este mensaje con tu entrada, SL y TP (en cualquier orden). Te aviso 🧭 cuándo mover el SL o salir.",
+             "📲 ¿Entraste? Toca el botón: eliges tu lote y te llega tu tarjeta de gestión.",
              "",
              "💰 Con 0.01 lote:"]
     for cap in TIERS:
@@ -167,8 +167,8 @@ def run(send, now=None):
             if state.get(key) == str(last_bar):
                 continue
             text, lv = message(s, row, prob)
-            mid = send(text, [[{"text": "✅ La tomé: estos precios y 0.01 lote",
-                         "callback_data": f"st|{s['pair'].replace('/', '')}|{str(last_bar)[:16]}"}]])
+            mid = send(text, [[{"text": "📲 Entré",
+                         "callback_data": f"g|e|I|{s['pair'].replace('/', '')}|{str(last_bar)[:16]}"}]])
             state[key] = str(last_bar)
             log.append({"pair": s["pair"], "setup": s["model"], "vela": str(last_bar),
                         "entrada_t": str(last_bar + pd.Timedelta(tf)), "prob": round(prob, 3), "m": s["m"], "msg_id": mid, **lv})

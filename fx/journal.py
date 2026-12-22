@@ -19,7 +19,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
-from . import config
+from . import config, flow
+from .manager import final_card
 from .notify import decimals
 from .risk import pnl_usd
 
@@ -66,7 +67,8 @@ def fetch_commands(state: dict) -> list[dict]:
             if str(cq.get("message", {}).get("chat", {}).get("id")) == str(chat):
                 out.append({"kind": "boton", "text": cq.get("data", ""), "cb_id": cq["id"],
                             "date": pd.Timestamp(cq["message"]["date"], unit="s", tz="UTC"),
-                            "quien": cq.get("from", {}).get("first_name", "?")})
+                            "quien": cq.get("from", {}).get("first_name", "?"),
+                            "uid": cq.get("from", {}).get("id"), "msg_id": cq["message"].get("message_id")})
             continue
         m = u.get("message") or u.get("edited_message") or {}
         text = (m.get("text") or "").strip()
@@ -74,10 +76,11 @@ def fetch_commands(state: dict) -> list[dict]:
             continue  # solo se acepta el grupo configurado
         reply = m.get("reply_to_message") or {}
         item = {"text": text, "date": pd.Timestamp(m["date"], unit="s", tz="UTC"),
-                "quien": m.get("from", {}).get("first_name", "?")}
+                "quien": m.get("from", {}).get("first_name", "?"), "uid": m.get("from", {}).get("id"),
+                "msg_id": m.get("message_id")}
         if reply.get("from", {}).get("is_bot") and not text.startswith("/"):
             out.append({**item, "kind": "respuesta", "reply_id": reply.get("message_id")})
-        elif text.startswith("/") or re.match(r"(compr|vend|vent|buy|sell|cerr)", text.lower()):
+        elif text.startswith("/") or re.match(r"(compr|vend|vent|buy|sell|cerr|nueva|➕)", text.lower()):
             out.append({**item, "kind": "comando"})
     return out
 
@@ -295,6 +298,13 @@ def register(op: dict, ops: list[dict], quien: str, when: pd.Timestamp, sig: dic
     return op
 
 
+def close_now(op: dict, price: float, when, send) -> None:
+    op.update({"resultado": "Manual", "salida": price, "cerrada": pd.Timestamp(when).isoformat(), **close_fields(op, price)})
+    rate = flow.usdmxn()
+    if not final_card(op, rate):
+        send(f"🔒 Cerrada {op['pair']} en {price}: {op['usd'] * rate:+,.0f} pesos ({op['R']:+.2f}R)")
+
+
 def find_alert(alerts: list[dict], key: str | None = None, msg_id=None) -> dict | None:
     for a in reversed(alerts):
         if a.get("bloqueada"):
@@ -308,19 +318,25 @@ def find_alert(alerts: list[dict], key: str | None = None, msg_id=None) -> dict 
 
 def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
     state, ops = _load(STATE, {}), _load(JOURNAL, [])
-    if not state.get("menu"):
+    if state.get("menu") != 2:
         try:
             requests.post(f"https://api.telegram.org/bot{os.environ.get('TELEGRAM_TOKEN')}/setMyCommands", timeout=10, json={"commands": [
+                {"command": "nueva", "description": "➕ Nueva operación con botones"},
                 {"command": "op", "description": "Registrar: compra usdjpy 161.72 161.55 162.03"},
                 {"command": "sl", "description": "Moví mi stop: /sl usdjpy 161.90"},
                 {"command": "tp", "description": "Moví mi objetivo: /tp usdjpy 162.50"},
                 {"command": "cerrar", "description": "La cerré: /cerrar usdjpy 161.95"},
                 {"command": "mis", "description": "Cómo voy"}]})
-            state["menu"] = 1
+            state["menu"] = 2
         except Exception:
             pass
     for c in fetch_commands(state):
         kind = c.get("kind", "comando")
+        if kind == "boton" and c["text"].startswith("g|"):
+            flow.handle(c, ops, alerts, _load(DATA / "setups_log.json", []), now,
+                        lambda op, who, when, sig: register(op, ops, who, when, sig), h1_loader,
+                        lambda op, price, when: close_now(op, price, when, send))
+            continue
         if kind == "boton":
             action, _, key = c["text"].partition("|")
             if action == "st":
@@ -385,7 +401,10 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
             continue
         cmd = c["text"].split()[0].split("@")[0].lower()
         if not cmd.startswith("/"):
-            cmd = "/cerrar" if cmd.startswith("cerr") else "/op"
+            cmd = "/cerrar" if cmd.startswith("cerr") else "/nueva" if cmd.startswith(("nueva", "➕")) else "/op"
+        if cmd == "/nueva":
+            flow.new_menu(c["quien"], c.get("uid", ""), reply_to=c.get("msg_id"))
+            continue
         if cmd == "/op":
             op = parse_op(c["text"])
             if not op:
@@ -401,8 +420,7 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
             if not target or price is None:
                 send("Para cerrar a mano: /cerrar eurusd 1.0830 (par y precio de salida)")
                 continue
-            target.update({"resultado": "Manual", "salida": price, "cerrada": c["date"].isoformat(), **close_fields(target, price)})
-            send(f"🔒 Cerrada {target['pair']} en {price}: ${target['usd']:+,.2f} ({target['R']:+.2f}R)")
+            close_now(target, price, c["date"], send)
         elif cmd in ("/sl", "/tp"):
             words = c["text"].lower().split()[1:]
             pair = next((ALIASES[w] for w in words if w in ALIASES), None)
@@ -425,7 +443,12 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
         if op.get("resultado"):
             continue
         try:
-            res = evaluate(op, h1_loader(config.PAIRS.get(op["pair"]) or config.EXTRA_YF[op["pair"]]))
+            h1 = h1_loader(config.PAIRS.get(op["pair"]) or config.EXTRA_YF[op["pair"]])
+            if op["pair"].startswith("XAU"):  # el oro de Yahoo es futuro; las ops se guardan en precio de contado
+                off = flow.gold_offset() or op.get("offset", 0.0)
+                h1 = h1.copy()
+                h1[["Open", "High", "Low", "Close"]] = h1[["Open", "High", "Low", "Close"]] - off
+            res = evaluate(op, h1)
         except Exception as exc:
             print(f"[aviso] bitácora {op['pair']}: {exc}")
             continue
@@ -433,7 +456,9 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
             op.update(res)
             op.update(close_fields(op, res["salida"]))
             icon = "✅" if op["usd"] > 0 else "❌"
-            send(f"{icon} Tu operación {op['pair']} ({op['quien']}) tocó {res['resultado'].lower()}: ${op['usd']:+,.2f} ({op['R']:+.2f}R)")
+            final_card(op, flow.usdmxn())
+            send(f"{icon} Tu operación {op['pair']} ({op['quien']}) tocó {res['resultado'].lower()}: "
+                 f"{op['usd'] * flow.usdmxn():+,.0f} pesos ({op['R']:+.2f}R)")
 
     # resumen de conducta cada 14 días
     last = pd.Timestamp(state.get("ultimo_resumen", "2000-01-01T00:00:00+00:00"))

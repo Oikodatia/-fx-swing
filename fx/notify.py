@@ -27,10 +27,7 @@ def format_alert(pair: str, info: dict, news_note: str = "") -> str:
         + (f"{news_note}\n" if news_note else "")
         + context_lines(pair, info)
         + "Revisa el precio actual en tu plataforma antes de entrar.\n\n"
-        + "📝 ¿La tomaste? Regístrala para medir tus resultados:\n"
-        + "• Con estos mismos precios y 0.01 lote: toca ✅ abajo.\n"
-        + "• Con precios distintos: RESPONDE a este mensaje con tu entrada, stop, objetivo y lote, en ese orden.\n"
-        + f"  Ejemplo: {info['entry']:.{d}f} {info['sl']:.{d}f} {info['tp']:.{d}f} 0.01"
+        + "📲 ¿Entraste? Toca el botón: eliges tu lote y te llega tu tarjeta de gestión."
     )
 
 
@@ -93,5 +90,4 @@ def send_telegram(text: str, buttons: list[list[dict]] | None = None) -> int | N
 
 def alert_buttons(pair: str, time: str) -> list[list[dict]]:
     key = f"{pair.replace('/', '')}|{time[:13]}"
-    return [[{"text": "✅ La tomé: estos precios y 0.01 lote", "callback_data": f"t|{key}"}],
-            [{"text": "✏️ Entré con otros precios", "callback_data": f"o|{key}"}]]
+    return [[{"text": "📲 Entré", "callback_data": f"g|e|S|{pair.replace('/', '')}|{time[:13]}"}]]
