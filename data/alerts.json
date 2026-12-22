@@ -236,5 +236,20 @@
     "tp": 3538.7354700342767,
     "en_operacion": false,
     "bloqueada": "correlaci\u00f3n: ya hay 3 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY, GBP/USD)"
+  },
+  {
+    "pair": "XAU/USD",
+    "time": "2026-12-22T00:00:00+00:00",
+    "close": 3627.699951171875,
+    "trend": "Bajista",
+    "rsi": 36.53275475311092,
+    "atr": 27.969547487158497,
+    "signal": -1,
+    "entry": 3627.699951171875,
+    "sl": 3669.6542724026126,
+    "tp": 3543.7913087103993,
+    "en_operacion": false,
+    "msg_id": 51,
+    "lots": 0.01
   }
 ]
