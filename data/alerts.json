@@ -221,7 +221,10 @@
     "tp": 172.1222222650377,
     "en_operacion": false,
     "msg_id": 37,
-    "lots": 0.01
+    "lots": 0.01,
+    "resultado": "Tiempo",
+    "R": 0.755,
+    "cerrada": "2026-12-23T12:00:00+00:00"
   },
   {
     "pair": "XAU/USD",
