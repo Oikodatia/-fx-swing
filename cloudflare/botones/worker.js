@@ -1,0 +1,207 @@
+// Botones instantáneos del bot de alertas (Cloudflare Worker + D1, gratis).
+// Contesta al momento /nueva y los botones g|e n s l a c; lo demás lo guarda en D1 y scan.py lo lee en GET /updates.
+// Si algo falla (sin precio, alerta aún no publicada), también lo guarda y lo resuelve scan.py como antes.
+// Variables (Settings > Variables and Secrets): BOT_TOKEN, CHAT_ID, KEY. Binding D1: DB.
+// El webhook lo activa scan.py cuando existen los secrets WORKER_URL y WORKER_KEY en GitHub.
+
+const RAW = "https://raw.githubusercontent.com/Oikodatia/-fx-swing/main/data/";
+const LOTS = ["0.01", "0.02", "0.05", "0.10"];
+const PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "XAUUSD", "EURGBP", "USDCHF", "AUDUSD", "GBPJPY"];
+const UA = { "user-agent": "Mozilla/5.0" };
+
+const from6 = (s) => `${s.slice(0, 3)}/${s.slice(3)}`;
+const gold = (p) => p.startsWith("XAU");
+const dec = (p) => (gold(p) ? 2 : p.includes("JPY") ? 3 : 5);
+const steps = (p) => (gold(p) ? [10, 1] : p.includes("JPY") ? [0.1, 0.01] : [0.001, 0.0001]);
+const fmt = (p, x) => x.toLocaleString("en-US", { minimumFractionDigits: dec(p), maximumFractionDigits: dec(p) });
+const side = (d) => (d === 1 ? "COMPRA" : "VENTA");
+
+async function tg(env, method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  if (!j.ok) console.log(method, j.description);
+  return j;
+}
+const kb = (rows) => ({ inline_keyboard: rows.map((r) => r.map(([text, callback_data]) => ({ text, callback_data }))) });
+const answer = (env, id, text = "") => tg(env, "answerCallbackQuery", { callback_query_id: id, text });
+const edit = (env, mid, text, rows = []) =>
+  tg(env, "editMessageText", { chat_id: env.CHAT_ID, message_id: mid, text, reply_markup: kb(rows) });
+const send = (env, text, rows, reply) =>
+  tg(env, "sendMessage", { chat_id: env.CHAT_ID, text, reply_markup: kb(rows),
+    reply_parameters: { message_id: reply, allow_sending_without_reply: true } });
+
+// ---------- precios ----------
+async function get(url) {
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(4000) });
+  if (!r.ok) throw new Error(`${r.status} ${new URL(url).host}`);
+  return r;
+}
+async function stooq(p) {
+  try {
+    const row = (await (await get(`https://stooq.com/q/l/?s=${p.toLowerCase()}&f=sd2t2ohlc&h&e=csv`)).text()).trim().split("\n")[1];
+    const v = parseFloat(row.split(",")[6]);
+    return v > 0 ? v : null;
+  } catch (e) { console.log("stooq", e.message); return null; }
+}
+async function yahoo(p, interval, range) {
+  try {
+    const sym = gold(p) ? "GC=F" : `${p}=X`;
+    const j = await (await get(`https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=${interval}&range=${range}`)).json();
+    const res = j.chart.result[0];
+    return { last: res.meta.regularMarketPrice || null, q: res.indicators.quote[0] };
+  } catch (e) { console.log("yahoo", e.message); return null; }
+}
+async function priceNow(p) {
+  const s = await stooq(p);
+  if (s || gold(p)) return s; // el futuro de Yahoo no sirve como precio de contado del oro
+  return (await yahoo(p, "1m", "1d"))?.last || null;
+}
+async function atr1h(p) {
+  const y = await yahoo(p, "1h", "5d");
+  if (!y) return null;
+  const tr = y.q.high.map((h, i) => (h != null && y.q.low[i] != null ? h - y.q.low[i] : null)).filter((x) => x != null).slice(-14);
+  const m = tr.reduce((a, b) => a + b, 0) / tr.length;
+  return m > 0 ? m : null;
+}
+
+// ---------- datos de la operación ----------
+async function info(src, p, key) {
+  if (src === "N") {
+    const [d, dist] = key.split(":");
+    return { dir: Number(d), dist: Number(dist) };
+  }
+  const list = await (await get(`${RAW}${src === "S" ? "alerts" : "setups_log"}.json?x=${Date.now()}`)).json();
+  const a = list.reverse().find((x) => x.pair.replace("/", "") === p &&
+    (src === "S" ? x.time.slice(0, 13) : String(x.vela).slice(0, 16)) === key);
+  if (!a) return null;
+  let off = 0;
+  if (gold(p)) { // las alertas del oro salen del futuro; se pasan a contado
+    const [f, s] = await Promise.all([yahoo(p, "1m", "1d"), stooq(p)]);
+    if (!f?.last || !s) return null;
+    off = f.last - s;
+  }
+  return { dir: Number(src === "S" ? a.signal : a.side), sl: a.sl - off, tp: a.tp - off };
+}
+const levels = (i, e) => (i.dist ? [e - i.dir * i.dist, e + i.dir * 1.5 * i.dist] : [i.sl, i.tp]);
+const head = (who, p, i, lot, e) => {
+  const [sl, tp] = levels(i, e);
+  return `👤 ${who} · ${from6(p)} · ${side(i.dir)} · ${lot}\nEntrada ${fmt(p, e)} · SL ${fmt(p, sl)} · TP ${fmt(p, tp)}\n\n`;
+};
+function confirmRows(src, p, key, uid, lot, e) {
+  const [big, small] = steps(p);
+  const base = `${src}|${p}|${key}|${uid}|${lot}|${e.toFixed(dec(p))}`;
+  const lab = (x) => (x > 0 ? "+" : "") + (gold(p) ? x : x.toFixed(p.includes("JPY") ? 2 : 4));
+  return [
+    [[lab(-big), `g|a|${base}|m2`], [lab(-small), `g|a|${base}|m1`], [lab(small), `g|a|${base}|p1`], [lab(big), `g|a|${base}|p2`]],
+    [["✅ Correcto", `g|c|${base}`]],
+  ];
+}
+
+// ---------- cola para scan.py ----------
+const table = (env) => env.DB.prepare(
+  "CREATE TABLE IF NOT EXISTS cola (seq INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER UNIQUE, t INTEGER, body TEXT)").run();
+async function queue(env, upd) {
+  await table(env);
+  await env.DB.prepare("INSERT OR IGNORE INTO cola (uid, t, body) VALUES (?, ?, ?)")
+    .bind(upd.update_id, Date.now(), JSON.stringify(upd)).run();
+}
+
+// Devuelve true si quedó resuelto aquí; false si debe ir a la cola.
+async function button(env, cq) {
+  const uid = String(cq.from.id), who = cq.from.first_name || "?", mid = cq.message.message_id;
+  const parts = cq.data.split("|"), act = parts[1];
+  const later = () => answer(env, cq.id, "Recibido ✅ Se aplica en unos 5 minutos.");
+  if (parts[0] !== "g" || !["e", "n", "s", "l", "a", "c"].includes(act)) { await later(); return false; }
+
+  if (act === "e") {
+    const [, , src, p, key] = parts;
+    await answer(env, cq.id, "Elige tu lote");
+    await send(env, `👤 ${who} · ${from6(p)}\n¿Con qué lote entraste?`,
+      [LOTS.map((l) => [l, `g|l|${src}|${p}|${key}|${uid}|${l}`])], mid);
+    return true;
+  }
+  const owner = act === "n" || act === "s" ? parts[2] : parts[5];
+  if (owner !== uid) { await answer(env, cq.id, "Esta operación es de otra persona."); return true; }
+
+  if (act === "n") {
+    const p = parts[3];
+    await answer(env, cq.id);
+    await edit(env, mid, `👤 ${who} · ${from6(p)}\n¿Compra o venta?`,
+      [[["🟢 Compra", `g|s|${uid}|${p}|1`], ["🔴 Venta", `g|s|${uid}|${p}|-1`]]]);
+    return true;
+  }
+  if (act === "s") {
+    const [, , , p, d] = parts;
+    const dist = await atr1h(p);
+    if (!dist) { await later(); return false; }
+    const key = `${d}:${dist.toFixed(dec(p))}`;
+    await answer(env, cq.id);
+    await edit(env, mid, `👤 ${who} · ${from6(p)} · ${side(Number(d))}\n¿Con qué lote entraste?`,
+      [LOTS.map((l) => [l, `g|l|N|${p}|${key}|${uid}|${l}`])]);
+    return true;
+  }
+  const [, , src, p, key, , lot] = parts;
+  const i = await info(src, p, key);
+  let e = act === "l" ? await priceNow(p) : Number(parts[7]);
+  if (!i || !e) { await later(); return false; }
+  if (act === "a") {
+    const [big, small] = steps(p);
+    e += { m2: -big, m1: -small, p1: small, p2: big }[parts[8]];
+  }
+  if (act !== "c") {
+    await answer(env, cq.id);
+    await edit(env, mid, head(who, p, i, lot, e) + "¿Tu entrada fue distinta? Ajústala con los botones y toca ✅ Correcto.",
+      confirmRows(src, p, key, uid, lot, e));
+    return true;
+  }
+  const [sl, tp] = levels(i, e);
+  if ((sl - e) * i.dir >= 0 || (tp - e) * i.dir <= 0) {
+    await answer(env, cq.id, "El SL o el TP quedan del lado equivocado de tu entrada. Ajústala.");
+    return true;
+  }
+  await queue(env, cq._upd); // primero se guarda; después se avisa
+  await answer(env, cq.id, "Recibida ✅");
+  await edit(env, mid, head(who, p, i, lot, e) + "✅ Recibida. Tu tarjeta de gestión aparece aquí en unos 5 minutos.");
+  return true;
+}
+
+async function process(env, upd) {
+  const cq = upd.callback_query, msg = upd.message;
+  if (cq) {
+    if (String(cq.message?.chat?.id) !== String(env.CHAT_ID)) return;
+    let done = false;
+    try { done = await button(env, { ...cq, _upd: upd }); } catch (e) { console.log("botón", cq.data, e.message); }
+    if (!done) await queue(env, upd);
+    return;
+  }
+  if (!msg?.text || String(msg.chat.id) !== String(env.CHAT_ID)) return;
+  if (/^(\/nueva(@\w+)?|nueva|➕.*)$/i.test(msg.text.trim())) {
+    const uid = msg.from.id, rows = [];
+    for (let k = 0; k < PAIRS.length; k += 3) rows.push(PAIRS.slice(k, k + 3).map((p) => [from6(p), `g|n|${uid}|${p}`]));
+    const r = await send(env, `👤 ${msg.from.first_name || "?"}\n➕ Nueva operación: ¿qué par?`, rows, msg.message_id);
+    if (r.ok) return;
+  }
+  await queue(env, upd);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/telegram" && request.method === "POST") {
+      if (!env.KEY || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.KEY) return new Response("no", { status: 403 });
+      await process(env, await request.json()); // si falla la cola responde 500 y Telegram reintenta
+      return new Response("ok");
+    }
+    if (url.pathname === "/updates") {
+      if (!env.KEY || request.headers.get("Authorization") !== `Bearer ${env.KEY}`) return new Response("no", { status: 403 });
+      await table(env);
+      await env.DB.prepare("DELETE FROM cola WHERE t < ?").bind(Date.now() - 7 * 864e5).run();
+      const { results } = await env.DB.prepare("SELECT seq, body FROM cola WHERE seq > ? ORDER BY seq LIMIT 100")
+        .bind(Number(url.searchParams.get("after")) || 0).all();
+      return Response.json({ ok: true, result: results.map((r) => ({ seq: r.seq, update: JSON.parse(r.body) })) });
+    }
+    return new Response("Bot de alertas: activo");
+  },
+};
