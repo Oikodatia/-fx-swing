@@ -50,25 +50,34 @@ def _save(path: Path, obj) -> None:
 
 # ---------------- leer Telegram ----------------
 def read_updates(token: str, state: dict) -> list[dict]:
-    """Con WORKER_URL y WORKER_KEY lee la cola del worker (botones instantáneos); sin ellos, getUpdates como siempre."""
+    """Con WORKER_URL lee la cola del worker (botones instantáneos); si no está listo, getUpdates como siempre.
+    La clave con el worker se deriva del token del bot, así no hay que crear otra."""
     api = f"https://api.telegram.org/bot{token}"
-    url, key = os.environ.get("WORKER_URL", "").strip().rstrip("/"), os.environ.get("WORKER_KEY", "").strip()
-    if url and key:
-        mark = hashlib.sha256(f"{url}|{key}".encode()).hexdigest()[:12]
-        r = requests.get(f"{url}/updates", params={"after": state.get("seq", 0)},
-                         headers={"Authorization": f"Bearer {key}"}, timeout=20)
-        r.raise_for_status()  # si el worker no responde bien, no se activa el webhook
-        rows = r.json()["result"]
-        if state.get("webhook") != mark:
-            w = requests.post(f"{api}/setWebhook", timeout=20, json={
-                "url": f"{url}/telegram", "secret_token": key, "allowed_updates": ["message", "callback_query"]}).json()
-            print(f"[bot] webhook: {w.get('description')}")
-            if w.get("ok"):
-                state["webhook"] = mark
-        for row in rows:
-            state["seq"] = max(state.get("seq", 0), row["seq"])
-        return [row["update"] for row in rows]
-    if state.get("webhook"):  # se quitaron los secrets: vuelve al modo anterior
+    url = os.environ.get("WORKER_URL", "").strip().rstrip("/")
+    if url:
+        key = hashlib.sha256(f"botones-fx|{token.strip()}".encode()).hexdigest()
+        mark = hashlib.sha256(url.encode()).hexdigest()[:12]
+        try:
+            r = requests.get(f"{url}/updates", params={"after": state.get("seq", 0)}, timeout=20,
+                             headers={"Authorization": f"Bearer {key}", "X-Chat-Id": os.environ["TELEGRAM_CHAT_ID"].strip()})
+            r.raise_for_status()
+            rows = r.json()["result"]
+        except Exception as exc:
+            print(f"[bot] worker no disponible: {type(exc).__name__}")
+            if state.get("webhook"):
+                return []  # los toques esperan en el worker hasta la siguiente corrida
+            rows = None  # aún no está configurado: sigue el modo anterior
+        if rows is not None:
+            if state.get("webhook") != mark:
+                w = requests.post(f"{api}/setWebhook", timeout=20, json={
+                    "url": f"{url}/telegram", "secret_token": key, "allowed_updates": ["message", "callback_query"]}).json()
+                print(f"[bot] webhook: {w.get('description')}")
+                if w.get("ok"):
+                    state["webhook"] = mark
+            for row in rows:
+                state["seq"] = max(state.get("seq", 0), row["seq"])
+            return [row["update"] for row in rows]
+    if state.get("webhook"):  # se quitó WORKER_URL: vuelve al modo anterior
         if requests.post(f"{api}/deleteWebhook", timeout=20).json().get("ok"):
             state.pop("webhook")
     r = requests.get(f"{api}/getUpdates", params={"offset": state.get("offset", 0), "timeout": 0}, timeout=20)
