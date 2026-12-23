@@ -1,8 +1,9 @@
 // Botones instantáneos del bot de alertas (Cloudflare Worker + D1, gratis).
 // Contesta al momento /nueva y los botones g|e n s l a c; lo demás lo guarda en D1 y scan.py lo lee en GET /updates.
 // Si algo falla (sin precio, alerta aún no publicada), también lo guarda y lo resuelve scan.py como antes.
-// Variables (Settings > Variables and Secrets): BOT_TOKEN, CHAT_ID, KEY. Binding D1: DB.
-// El webhook lo activa scan.py cuando existen los secrets WORKER_URL y WORKER_KEY en GitHub.
+// Única variable (Settings > Variables and Secrets): BOT_TOKEN. Binding D1: DB.
+// La clave entre scan.py y el worker se deriva del token en ambos lados; el id del grupo lo manda scan.py.
+// El webhook lo activa scan.py cuando existe el secret WORKER_URL en GitHub y el worker responde bien.
 
 const RAW = "https://raw.githubusercontent.com/Oikodatia/-fx-swing/main/data/";
 const LOTS = ["0.01", "0.02", "0.05", "0.10"];
@@ -100,8 +101,14 @@ function confirmRows(src, p, key, uid, lot, e) {
 }
 
 // ---------- cola para scan.py ----------
-const table = (env) => env.DB.prepare(
-  "CREATE TABLE IF NOT EXISTS cola (seq INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER UNIQUE, t INTEGER, body TEXT)").run();
+async function table(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS cola (seq INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER UNIQUE, t INTEGER, body TEXT)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS conf (k TEXT PRIMARY KEY, v TEXT)").run();
+}
+async function derive(token) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`botones-fx|${token}`));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 async function queue(env, upd) {
   await table(env);
   await env.DB.prepare("INSERT OR IGNORE INTO cola (uid, t, body) VALUES (?, ?, ?)")
@@ -187,16 +194,23 @@ async function process(env, upd) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, bindings) {
     const url = new URL(request.url);
+    const token = (bindings.BOT_TOKEN || "").trim();
+    const env = { DB: bindings.DB, BOT_TOKEN: token, KEY: token ? await derive(token) : "" };
     if (url.pathname === "/telegram" && request.method === "POST") {
       if (!env.KEY || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.KEY) return new Response("no", { status: 403 });
+      await table(env);
+      env.CHAT_ID = (await env.DB.prepare("SELECT v FROM conf WHERE k = 'chat'").all()).results[0]?.v;
+      if (!env.CHAT_ID) return new Response("falta el grupo", { status: 503 }); // Telegram reintenta
       await process(env, await request.json()); // si falla la cola responde 500 y Telegram reintenta
       return new Response("ok");
     }
     if (url.pathname === "/updates") {
       if (!env.KEY || request.headers.get("Authorization") !== `Bearer ${env.KEY}`) return new Response("no", { status: 403 });
       await table(env);
+      const chat = request.headers.get("X-Chat-Id");
+      if (chat) await env.DB.prepare("INSERT INTO conf (k, v) VALUES ('chat', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(chat).run();
       await env.DB.prepare("DELETE FROM cola WHERE t < ?").bind(Date.now() - 7 * 864e5).run();
       const { results } = await env.DB.prepare("SELECT seq, body FROM cola WHERE seq > ? ORDER BY seq LIMIT 100")
         .bind(Number(url.searchParams.get("after")) || 0).all();
