@@ -39,6 +39,8 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          WORKER_KEY: ${{ secrets.WORKER_KEY }}
           NEWS_FILTER: ${{ vars.NEWS_FILTER }}
           PRUEBA: ${{ inputs.prueba }}
           REVISION: ${{ inputs.revision }}
