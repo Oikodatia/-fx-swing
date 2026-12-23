@@ -11,6 +11,7 @@ Registro desde el grupo de Telegram (el escáner lo lee cada 5 minutos):
 El sistema sigue cada operación con velas de 1h hasta que toca stop u objetivo,
 la compara contra la señal de la app (si la hubo) y cada 14 días manda un resumen de conducta.
 """
+import hashlib
 import json
 import os
 import re
@@ -48,16 +49,40 @@ def _save(path: Path, obj) -> None:
 
 
 # ---------------- leer Telegram ----------------
+def read_updates(token: str, state: dict) -> list[dict]:
+    """Con WORKER_URL y WORKER_KEY lee la cola del worker (botones instantáneos); sin ellos, getUpdates como siempre."""
+    api = f"https://api.telegram.org/bot{token}"
+    url, key = os.environ.get("WORKER_URL", "").strip().rstrip("/"), os.environ.get("WORKER_KEY", "").strip()
+    if url and key:
+        mark = hashlib.sha256(f"{url}|{key}".encode()).hexdigest()[:12]
+        r = requests.get(f"{url}/updates", params={"after": state.get("seq", 0)},
+                         headers={"Authorization": f"Bearer {key}"}, timeout=20)
+        r.raise_for_status()  # si el worker no responde bien, no se activa el webhook
+        rows = r.json()["result"]
+        if state.get("webhook") != mark:
+            w = requests.post(f"{api}/setWebhook", timeout=20, json={
+                "url": f"{url}/telegram", "secret_token": key, "allowed_updates": ["message", "callback_query"]}).json()
+            print(f"[bot] webhook: {w.get('description')}")
+            if w.get("ok"):
+                state["webhook"] = mark
+        for row in rows:
+            state["seq"] = max(state.get("seq", 0), row["seq"])
+        return [row["update"] for row in rows]
+    if state.get("webhook"):  # se quitaron los secrets: vuelve al modo anterior
+        if requests.post(f"{api}/deleteWebhook", timeout=20).json().get("ok"):
+            state.pop("webhook")
+    r = requests.get(f"{api}/getUpdates", params={"offset": state.get("offset", 0), "timeout": 0}, timeout=20)
+    return r.json().get("result", [])
+
+
 def fetch_commands(state: dict) -> list[dict]:
     token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
     if not token or not chat:
         return []
     try:
-        r = requests.get(f"https://api.telegram.org/bot{token}/getUpdates",
-                         params={"offset": state.get("offset", 0), "timeout": 0}, timeout=20)
-        updates = r.json().get("result", [])
+        updates = read_updates(token, state)
     except Exception as exc:
-        print(f"[aviso] No se pudieron leer comandos de Telegram: {exc}")
+        print(f"[aviso] No se pudieron leer comandos de Telegram: {type(exc).__name__}")
         return []
     out = []
     for u in updates:

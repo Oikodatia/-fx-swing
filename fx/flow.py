@@ -264,6 +264,8 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
                 answer(cb)
                 edit(mid, confirm_text(info, who, lot, entry), confirm_rows(src, pair, key, uid, lot, entry))
                 return
+            if any(o.get("card_id") == mid for o in ops):  # doble toque en ✅: no se duplica
+                return answer(cb, "Ya estaba registrada.")
             sl, tp = levels(info, entry)
             if (sl - entry) * info["dir"] >= 0 or (tp - entry) * info["dir"] <= 0:
                 return answer(cb, "El SL o el TP quedan del lado equivocado de tu entrada. Ajústala.")
