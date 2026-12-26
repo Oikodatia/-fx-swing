@@ -324,7 +324,7 @@ def summary(ops: list[dict], alerts: list[dict]) -> str:
 # ---------------- ciclo principal (lo llama scan.py) ----------------
 def register(op: dict, ops: list[dict], quien: str, when: pd.Timestamp, sig: dict | None) -> dict:
     op.setdefault("sl0", op["sl"])
-    op.update({"id": len(ops) + 1, "quien": quien, "abierta": when.isoformat()})
+    op.update({"id": max((o.get("id", 0) for o in ops), default=0) + 1, "quien": quien, "abierta": when.isoformat()})
     op["gain_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["tp"], op["lots"]), 2)
     op["loss_usd"] = round(pnl_usd(op["pair"], op["dir"], op["entry"], op["sl"], op["lots"]), 2)
     op["senal"] = {k: sig[k] for k in ("pair", "time", "entry", "sl", "tp")} if sig else None

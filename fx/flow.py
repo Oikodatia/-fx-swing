@@ -17,7 +17,8 @@ import requests
 
 from . import config
 
-LOTS = ("0.01", "0.02", "0.05", "0.10")
+LOTS = tuple(f"{n / 100:.2f}" for n in range(1, 11))
+LOT_STEP = {"l1": -1, "l2": 1, "l3": 10}  # en centésimas de lote
 PAIRS = ["EUR/USD", "GBP/USD", "USD/JPY", "EUR/JPY", "XAU/USD", "EUR/GBP", "USD/CHF", "AUD/USD", "GBP/JPY"]
 _CACHE = {}
 
@@ -188,12 +189,17 @@ def levels(info, entry):
     return info["sl"], info["tp"]
 
 
+def lot_rows(base):
+    return [[(l, f"{base}|{l}") for l in row] for row in (LOTS[:5], LOTS[5:])]
+
+
 def confirm_text(info, who, lot, entry):
     pair, d = info["pair"], info["dir"]
     sl, tp = levels(info, entry)
     return (f"👤 {who} · {pair} · {'COMPRA' if d == 1 else 'VENTA'} · {lot}\n"
             f"Entrada {fmt(pair, entry)} · SL {fmt(pair, sl)} · TP {fmt(pair, tp)}\n\n"
-            f"¿Tu entrada fue distinta? Ajústala con los botones y toca ✅ Correcto.")
+            f"¿Tu entrada o tu lote fueron distintos? Ajústalos y toca ✅ Correcto.\n"
+            f"Primera fila: entrada. Segunda fila: lote.")
 
 
 def confirm_rows(src, pair, key, uid, lot, entry):
@@ -202,6 +208,7 @@ def confirm_rows(src, pair, key, uid, lot, entry):
     lab = lambda x: f"{x:+g}".replace("+", "+") if pair.startswith("XAU") else f"{x:+.{2 if 'JPY' in pair else 4}f}"
     return [[(lab(-big), f"g|a|{base}|m2"), (lab(-small), f"g|a|{base}|m1"),
              (lab(small), f"g|a|{base}|p1"), (lab(big), f"g|a|{base}|p2")],
+            [("Lote −0.01", f"g|a|{base}|l1"), ("Lote +0.01", f"g|a|{base}|l2"), ("Lote +0.10", f"g|a|{base}|l3")],
             [("✅ Correcto", f"g|c|{base}")]]
 
 
@@ -226,7 +233,7 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
                 return
             answer(cb, "Elige tu lote")
             send(f"👤 {who} · {pair}\n¿Con qué lote entraste?",
-                 [[(l, f"g|l|{src}|{pair6}|{key}|{uid}|{l}") for l in LOTS]], reply_to=mid)
+                 lot_rows(f"g|l|{src}|{pair6}|{key}|{uid}"), reply_to=mid)
         elif act == "n":
             _, _, owner, pair6 = parts
             if owner != uid:
@@ -244,7 +251,7 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
             dist = suggested_dist(pair, h1_loader(config.PAIRS.get(pair) or config.EXTRA_YF.get(pair)))
             key = f"{d}:{dist:.{dec(pair)}f}"
             edit(mid, f"👤 {who} · {pair} · {'COMPRA' if d == '1' else 'VENTA'}\n¿Con qué lote entraste?",
-                 [[(l, f"g|l|N|{pair6}|{key}|{uid}|{l}") for l in LOTS]])
+                 lot_rows(f"g|l|N|{pair6}|{key}|{uid}"))
         elif act in ("l", "a", "c"):
             src, pair6, key, owner, lot = parts[2:7]
             if owner != uid:
@@ -259,7 +266,10 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
                 entry = float(parts[7])
             if act == "a":
                 big, small = steps(pair)
-                entry += {"m2": -big, "m1": -small, "p1": small, "p2": big}[parts[8]]
+                if parts[8] in LOT_STEP:
+                    lot = f"{min(9999, max(1, round(float(lot) * 100) + LOT_STEP[parts[8]])) / 100:.2f}"
+                else:
+                    entry += {"m2": -big, "m1": -small, "p1": small, "p2": big}[parts[8]]
             if act in ("l", "a"):
                 answer(cb)
                 edit(mid, confirm_text(info, who, lot, entry), confirm_rows(src, pair, key, uid, lot, entry))
