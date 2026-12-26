@@ -19,7 +19,7 @@ from fx import config, journal, news, risk, store
 from fx.backtest import run_backtest, stats
 from fx.backtest import costs, open_trade
 from fx.data import download, drop_open_candle, load_pair
-from fx.notify import alert_buttons, format_alert, send_telegram
+from fx.notify import alert_buttons, channel_id, format_alert, publish_result, publish_signal, send_telegram
 from fx.strategy import add_indicators, latest_signal
 
 ALERTS_FILE = Path(__file__).parent / "data" / "alerts.json"
@@ -155,6 +155,19 @@ def main() -> int:
                 print(f"[aviso] historial de {pair}: {exc}")
             record["msg_id"] = send_telegram(format_alert(pair, info, "\n".join(notes)), alert_buttons(pair, info["time"]))
             record["lots"] = 0.01
+            try:
+                if channel_id():
+                    pub, extra = dict(info), list(notes)
+                    if pair.startswith("XAU"):  # el oro sale del futuro: a los suscriptores se les da en precio de contado
+                        from fx import flow
+                        off = flow.gold_offset()
+                        for k in ("entry", "sl", "tp"):
+                            pub[k] = info[k] - off
+                        if not off:
+                            extra.append("⚠️ Oro: precios del futuro; en tu plataforma pueden estar unos dólares más abajo. Usa las distancias, no los precios exactos.")
+                    record["canal_id"] = publish_signal(format_alert(pair, pub, "\n".join(extra)))
+            except Exception as exc:
+                print(f"[canal] {pair}: {exc}")
             open_sides[pair] = side
         alerts.append(record)
         sent_keys.add((pair, info["time"]))
@@ -166,6 +179,7 @@ def main() -> int:
         res = evaluate_alert(frames[a["pair"]], a, a["pair"])
         if res:
             a.update(res)
+            publish_result(a["pair"], a["signal"], res["resultado"], res["R"], a.get("canal_id"))
             print(f"   Resultado {a['pair']} {a['time'][:16]}: {res['resultado']} ({res['R']:+.2f} R)")
 
     ALERTS_FILE.parent.mkdir(exist_ok=True)
