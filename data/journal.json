@@ -20,23 +20,5 @@
     "cerrada": "2026-12-21T15:00:00+00:00",
     "R": -1.0,
     "usd": -0.67
-  },
-  {
-    "pair": "EUR/USD",
-    "dir": 1,
-    "entry": 1.0693,
-    "sl": 1.06876,
-    "tp": 1.07011,
-    "lots": 0.02,
-    "card_id": 69,
-    "uid": "9278627146",
-    "sl0": 1.06876,
-    "id": 4,
-    "quien": "Gerardo",
-    "abierta": "2026-12-26T18:15:34.196595+00:00",
-    "gain_usd": 1.62,
-    "loss_usd": -1.08,
-    "senal": null,
-    "grupo": "intradia_15m"
   }
 ]
