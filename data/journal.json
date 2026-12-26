@@ -1,34 +1,5 @@
 [
   {
-    "pair": "EUR/JPY",
-    "dir": -1,
-    "entry": 173.3509979248047,
-    "sl": 173.96538575468819,
-    "tp": 172.1222222650377,
-    "lots": 0.01,
-    "sl0": 173.96538575468819,
-    "id": 1,
-    "quien": "Gerardo",
-    "abierta": "2026-12-16T18:35:38.353175+00:00",
-    "gain_usd": 7.58,
-    "loss_usd": -3.79,
-    "senal": {
-      "pair": "EUR/JPY",
-      "time": "2026-12-16T08:00:00+00:00",
-      "entry": 173.3509979248047,
-      "sl": 173.96538575468819,
-      "tp": 172.1222222650377
-    },
-    "grupo": "swing",
-    "avisos": {
-      "sl_sugerido": 173.22657442060648,
-      "sugerencias": 2,
-      "accion": "tiempo"
-    },
-    "card_id": 54,
-    "card_txt": "📊 EUR/JPY · VENTA · 0.01 · Gerardo\nEntrada 173.351 → ahora 172.800\n💰 +68 pesos (+0.90R)\n\n👉 LO MEJOR AHORA: 🔒 cierra (ya pasó el tiempo de esta operación)\n\nProbabilidad desde aquí:\n🟩🟩⬜⬜⬜⬜⬜⬜⬜🟥\nTP 22% · cierre por tiempo 70% · SL 7%\n\nSi llega al TP: +151 pesos\nSi toca tu SL: -75 pesos\nℹ️ La acción sigue la regla probada con 2020–2024.\n\nSL 173.965 · TP 172.122 · ⏱ 12:15"
-  },
-  {
     "pair": "USD/CHF",
     "dir": 1,
     "entry": 0.86677,
@@ -49,34 +20,6 @@
     "cerrada": "2026-12-21T15:00:00+00:00",
     "R": -1.0,
     "usd": -0.67
-  },
-  {
-    "pair": "EUR/JPY",
-    "dir": -1,
-    "entry": 172.82,
-    "sl": 172.966,
-    "tp": 172.601,
-    "lots": 0.05,
-    "card_id": 58,
-    "uid": "9278627146",
-    "sl0": 172.966,
-    "id": 3,
-    "quien": "Gerardo",
-    "abierta": "2026-12-23T03:15:35.581992+00:00",
-    "gain_usd": 6.77,
-    "loss_usd": -4.52,
-    "senal": null,
-    "grupo": "intradia_1h",
-    "card_txt": "📊 EUR/JPY · VENTA · 0.05 · Gerardo\nEntrada 172.820 → ahora 172.616\n💰 +126 pesos (+1.40R)\n\n👉 LO MEJOR AHORA: ✋ sigue igual, no muevas nada\n\nProbabilidad desde aquí:\n🟩🟩🟩🟩🟩🟩🟩🟩🟥🟥\nTP 79% · cierre por tiempo 1% · SL 20%\n\nSi llega al TP: +135 pesos\nSi toca tu SL: -90 pesos\nℹ️ La acción sigue la regla probada con 2020–2024.\n\nSL 172.966 · TP 172.601 · ⏱ 22:50",
-    "avisos": {
-      "sugerencias": 1,
-      "accion": "seguir"
-    },
-    "resultado": "Objetivo",
-    "salida": 172.601,
-    "cerrada": "2026-12-23T05:00:00+00:00",
-    "R": 1.5,
-    "usd": 6.77
   },
   {
     "pair": "EUR/USD",
