@@ -181,7 +181,22 @@ async function button(env, cq) {
   return true;
 }
 
+// "/conectar" escrito en un canal: solo se acepta si su dueño es también el dueño del grupo.
+async function connectChannel(env, post) {
+  if (!/^\/conectar(@\w+)?$/i.test((post.text || "").trim())) return;
+  const canal = post.chat.id;
+  const admins = await tg(env, "getChatAdministrators", { chat_id: env.CHAT_ID });
+  const owner = (admins.result || []).find((a) => a.status === "creator")?.user?.id;
+  const m = owner ? await tg(env, "getChatMember", { chat_id: canal, user_id: owner }) : null;
+  const ok = m?.result?.status === "creator";
+  if (ok) await env.DB.prepare("INSERT INTO conf (k, v) VALUES ('canal', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(String(canal)).run();
+  await tg(env, "sendMessage", { chat_id: canal, text: ok
+    ? "✅ Canal conectado. Aquí llegarán las señales y sus resultados."
+    : "No pude conectar este canal: su dueño debe ser el mismo del grupo de alertas." });
+}
+
 async function process(env, upd) {
+  if (upd.channel_post) return connectChannel(env, upd.channel_post);
   const cq = upd.callback_query, msg = upd.message;
   if (cq) {
     if (String(cq.message?.chat?.id) !== String(env.CHAT_ID)) return;
@@ -212,6 +227,12 @@ export default {
       if (!env.CHAT_ID) return new Response("falta el grupo", { status: 503 }); // Telegram reintenta
       await process(env, await request.json()); // si falla la cola responde 500 y Telegram reintenta
       return new Response("ok");
+    }
+    if (url.pathname === "/canal") {
+      if (!env.KEY || request.headers.get("Authorization") !== `Bearer ${env.KEY}`) return new Response("no", { status: 403 });
+      await table(env);
+      const { results } = await env.DB.prepare("SELECT v FROM conf WHERE k = 'canal'").all();
+      return Response.json({ canal: results[0]?.v || null });
     }
     if (url.pathname === "/updates") {
       if (!env.KEY || request.headers.get("Authorization") !== `Bearer ${env.KEY}`) return new Response("no", { status: 403 });
