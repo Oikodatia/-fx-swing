@@ -35,21 +35,33 @@ jobs:
 
       - run: pip install -r requirements-scan.txt
 
+      - name: Abrir datos protegidos
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+        run: python -m fx.privado abrir
+
       - name: Revisar pares y mandar alertas
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           WORKER_URL: ${{ secrets.WORKER_URL }}
-          WORKER_KEY: ${{ secrets.WORKER_KEY }}
           NEWS_FILTER: ${{ vars.NEWS_FILTER }}
           PRUEBA: ${{ inputs.prueba }}
           REVISION: ${{ inputs.revision }}
-        run: python scan.py
+        # el registro de Actions es público: se omiten las líneas que revelan pares o señales
+        run: |
+          set -o pipefail
+          python -u scan.py 2>&1 | sed -uE '/[A-Z]{3}\/[A-Z]{3}|g\|[a-z]\|/{/^\[(error|aviso)\]|falló/!d}'
 
       - name: Guardar historial de alertas
         continue-on-error: true
         timeout-minutes: 3
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          WORKER_URL: ${{ secrets.WORKER_URL }}
         run: |
+          python -m fx.privado cerrar
           git config user.name "escaner-bot"
           git config user.email "escaner-bot@users.noreply.github.com"
           git add data/
