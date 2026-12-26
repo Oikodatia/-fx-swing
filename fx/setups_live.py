@@ -12,6 +12,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .notify import publish_result, publish_signal
+
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_FILE = ROOT / "data" / "models" / "setups.pkl"
 STATE_FILE = ROOT / "data" / "setups_state.json"
@@ -127,6 +129,7 @@ def evaluate(log, data, now):
             res = ("Tiempo", (last - a["entry"]) * a["side"] / abs(a["entry"] - a["sl"]))
         if res:
             a["resultado"], a["R"] = res[0], round(res[1], 2)
+            publish_result(a["pair"], a["side"], a["resultado"], a["R"], a.get("canal_id"))
 
 
 def run(send, now=None):
@@ -171,7 +174,7 @@ def run(send, now=None):
                          "callback_data": f"g|e|I|{s['pair'].replace('/', '')}|{str(last_bar)[:16]}"}]])
             state[key] = str(last_bar)
             log.append({"pair": s["pair"], "setup": s["model"], "vela": str(last_bar),
-                        "entrada_t": str(last_bar + pd.Timedelta(tf)), "prob": round(prob, 3), "m": s["m"], "msg_id": mid, **lv})
+                        "entrada_t": str(last_bar + pd.Timedelta(tf)), "prob": round(prob, 3), "m": s["m"], "msg_id": mid, "canal_id": publish_signal(text), **lv})
         except Exception as exc:
             print(f"[setups] {s['pair']} falló: {exc}")
     evaluate(log, data, now)

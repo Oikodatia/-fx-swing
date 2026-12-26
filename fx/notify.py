@@ -1,4 +1,5 @@
 """Envío de alertas al celular por Telegram (gratis)."""
+import hashlib
 import os
 
 import requests
@@ -91,3 +92,58 @@ def send_telegram(text: str, buttons: list[list[dict]] | None = None) -> int | N
 def alert_buttons(pair: str, time: str) -> list[list[dict]]:
     key = f"{pair.replace('/', '')}|{time[:13]}"
     return [[{"text": "📲 Entré", "callback_data": f"g|e|S|{pair.replace('/', '')}|{time[:13]}"}]]
+
+
+# ---------------- canal de suscriptores ----------------
+_CANAL = []
+
+
+def channel_id() -> str | None:
+    """Id del canal conectado con /conectar (lo guarda el worker). None si no hay canal."""
+    if not _CANAL:
+        url, token = os.environ.get("WORKER_URL", "").strip().rstrip("/"), os.environ.get("TELEGRAM_TOKEN", "").strip()
+        val = None
+        if url and token:
+            key = hashlib.sha256(f"botones-fx|{token}".encode()).hexdigest()
+            for _ in range(2):
+                try:
+                    r = requests.get(f"{url}/canal", headers={"Authorization": f"Bearer {key}"}, timeout=15)
+                    r.raise_for_status()
+                    val = r.json().get("canal")
+                    break
+                except Exception as exc:
+                    print(f"[canal] no se pudo consultar: {type(exc).__name__}")
+        _CANAL.append(val)
+    return _CANAL[0]
+
+
+def _to_channel(text: str, reply_to=None) -> int | None:
+    body = {"chat_id": channel_id(), "text": text}
+    if reply_to:
+        body["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{os.environ['TELEGRAM_TOKEN']}/sendMessage", json=body, timeout=20).json()
+        if not r.get("ok"):
+            print(f"[canal] Telegram respondió: {r.get('description')}")
+        return (r.get("result") or {}).get("message_id")
+    except Exception as exc:
+        print(f"[canal] no se pudo publicar: {type(exc).__name__}")
+        return None
+
+
+def publish_signal(text: str) -> int | None:
+    """Copia de la señal para suscriptores: sin lo que solo funciona en el grupo (botón y tarjeta)."""
+    if not channel_id():
+        return None
+    lines = [ln for ln in text.split("\n") if not ln.startswith("📲")]
+    return _to_channel("\n".join(lines).strip() + "\n\n⚠️ Operar tiene riesgo; los datos históricos no garantizan resultados.")
+
+
+def publish_result(pair: str, side: int, result: str, r: float, reply_to) -> None:
+    """Resultado, gane o pierda, como respuesta a la señal publicada."""
+    if not reply_to or not channel_id():
+        return
+    how = {"Stop": "tocó el stop", "SL": "tocó el stop", "Objetivo": "llegó al objetivo", "TP": "llegó al objetivo",
+           "Tiempo": "cerró por tiempo"}.get(result, result)
+    _to_channel(f"{'✅' if r > 0 else '❌'} RESULTADO · {pair} · {'COMPRA' if side > 0 else 'VENTA'}\n"
+                f"{how[0].upper() + how[1:]}: {r:+.2f}R\n(1R = lo que arriesgaste en la operación)", reply_to)

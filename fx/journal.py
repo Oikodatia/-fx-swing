@@ -56,7 +56,7 @@ def read_updates(token: str, state: dict) -> list[dict]:
     url = os.environ.get("WORKER_URL", "").strip().rstrip("/")
     if url:
         key = hashlib.sha256(f"botones-fx|{token.strip()}".encode()).hexdigest()
-        mark = hashlib.sha256(url.encode()).hexdigest()[:12]
+        mark = hashlib.sha256(f"{url}|v2".encode()).hexdigest()[:12]
         try:
             r = requests.get(f"{url}/updates", params={"after": state.get("seq", 0)}, timeout=20,
                              headers={"Authorization": f"Bearer {key}", "X-Chat-Id": os.environ["TELEGRAM_CHAT_ID"].strip()})
@@ -70,7 +70,7 @@ def read_updates(token: str, state: dict) -> list[dict]:
         if rows is not None:
             if state.get("webhook") != mark:
                 w = requests.post(f"{api}/setWebhook", timeout=20, json={
-                    "url": f"{url}/telegram", "secret_token": key, "allowed_updates": ["message", "callback_query"]}).json()
+                    "url": f"{url}/telegram", "secret_token": key, "allowed_updates": ["message", "callback_query", "channel_post"]}).json()
                 print(f"[bot] webhook: {w.get('description')}")
                 if w.get("ok"):
                     state["webhook"] = mark
