@@ -128,7 +128,7 @@
     "sl": 1.296290497810921,
     "tp": 1.2815859698627767,
     "en_operacion": false,
-    "bloqueada": "correlaci\u00f3n: ya hay 2 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY)"
+    "bloqueada": "correlación: ya hay 2 operaciones con la misma apuesta al dólar (EUR/USD, USD/JPY)"
   },
   {
     "pair": "GBP/USD",
@@ -178,7 +178,7 @@
     "sl": 1.078413047535479,
     "tp": 1.066207809958339,
     "en_operacion": false,
-    "bloqueada": "correlaci\u00f3n: ya hay 2 operaciones con la misma apuesta al d\u00f3lar (USD/JPY, GBP/USD)"
+    "bloqueada": "correlación: ya hay 2 operaciones con la misma apuesta al dólar (USD/JPY, GBP/USD)"
   },
   {
     "pair": "GBP/USD",
@@ -192,7 +192,7 @@
     "sl": 1.2823961080144717,
     "tp": 1.269612610135302,
     "en_operacion": false,
-    "bloqueada": "correlaci\u00f3n: ya hay 2 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY)"
+    "bloqueada": "correlación: ya hay 2 operaciones con la misma apuesta al dólar (EUR/USD, USD/JPY)"
   },
   {
     "pair": "GBP/USD",
@@ -206,7 +206,7 @@
     "sl": 1.279497088814079,
     "tp": 1.2664631568902747,
     "en_operacion": false,
-    "bloqueada": "correlaci\u00f3n: ya hay 2 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY)"
+    "bloqueada": "correlación: ya hay 2 operaciones con la misma apuesta al dólar (EUR/USD, USD/JPY)"
   },
   {
     "pair": "EUR/JPY",
@@ -238,22 +238,7 @@
     "sl": 3699.4821184984867,
     "tp": 3538.7354700342767,
     "en_operacion": false,
-    "bloqueada": "correlaci\u00f3n: ya hay 3 operaciones con la misma apuesta al d\u00f3lar (EUR/USD, USD/JPY, GBP/USD)"
-  },
-  {
-    "pair": "XAU/USD",
-    "time": "2026-12-22T00:00:00+00:00",
-    "close": 3627.699951171875,
-    "trend": "Bajista",
-    "rsi": 36.53275475311092,
-    "atr": 27.969547487158497,
-    "signal": -1,
-    "entry": 3627.699951171875,
-    "sl": 3669.6542724026126,
-    "tp": 3543.7913087103993,
-    "en_operacion": false,
-    "msg_id": 51,
-    "lots": 0.01
+    "bloqueada": "correlación: ya hay 3 operaciones con la misma apuesta al dólar (EUR/USD, USD/JPY, GBP/USD)"
   },
   {
     "pair": "XAU/USD",
