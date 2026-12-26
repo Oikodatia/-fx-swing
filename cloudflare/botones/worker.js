@@ -68,12 +68,23 @@ async function atr1h(p) {
 }
 
 // ---------- datos de la operación ----------
-async function info(src, p, key) {
+const unb64 = (s) => Uint8Array.from(atob(s.trim()), (c) => c.charCodeAt(0));
+// Señales completas: vienen cifradas en data/privado.enc (ver fx/privado.py)
+async function signals(env, name) {
+  await table(env);
+  const llave = (await env.DB.prepare("SELECT v FROM conf WHERE k = 'llave'").all()).results[0]?.v;
+  if (!llave) return (await get(`${RAW}${name}?x=${Date.now()}`)).json();
+  const raw = unb64(await (await get(`${RAW}privado.enc?x=${Date.now()}`)).text());
+  const k = await crypto.subtle.importKey("raw", unb64(llave), "AES-GCM", false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12) }, k, raw.slice(12));
+  return JSON.parse(new TextDecoder().decode(plain))[name] || [];
+}
+async function info(env, src, p, key) {
   if (src === "N") {
     const [d, dist] = key.split(":");
     return { dir: Number(d), dist: Number(dist) };
   }
-  const list = await (await get(`${RAW}${src === "S" ? "alerts" : "setups_log"}.json?x=${Date.now()}`)).json();
+  const list = await signals(env, src === "S" ? "alerts.json" : "setups_log.json");
   const a = list.reverse().find((x) => x.pair.replace("/", "") === p &&
     (src === "S" ? x.time.slice(0, 13) : String(x.vela).slice(0, 16)) === key);
   if (!a) return null;
@@ -156,7 +167,7 @@ async function button(env, cq) {
     return true;
   }
   let [, , src, p, key, , lot] = parts;
-  const i = await info(src, p, key);
+  const i = await info(env, src, p, key);
   let e = act === "l" ? await priceNow(p) : Number(parts[7]);
   if (!i || !e) { await later(); return false; }
   if (act === "a") {
@@ -227,6 +238,15 @@ export default {
       if (!env.CHAT_ID) return new Response("falta el grupo", { status: 503 }); // Telegram reintenta
       await process(env, await request.json()); // si falla la cola responde 500 y Telegram reintenta
       return new Response("ok");
+    }
+    if (url.pathname === "/llave" && request.method === "POST") {
+      if (!env.KEY || request.headers.get("Authorization") !== `Bearer ${env.KEY}`) return new Response("no", { status: 403 });
+      const { llave } = await request.json();
+      if (!/^[A-Za-z0-9+/]{43}=$/.test(llave || "")) return new Response("llave inválida", { status: 400 });
+      await table(env);
+      await env.DB.prepare("INSERT OR IGNORE INTO conf (k, v) VALUES ('llave', ?)").bind(llave).run();
+      const { results } = await env.DB.prepare("SELECT v FROM conf WHERE k = 'llave'").all();
+      return Response.json({ llave: results[0].v });
     }
     if (url.pathname === "/canal") {
       if (!env.KEY || request.headers.get("Authorization") !== `Bearer ${env.KEY}`) return new Response("no", { status: 403 });
