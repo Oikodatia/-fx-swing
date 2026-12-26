@@ -26,7 +26,7 @@
       "accion": "tiempo"
     },
     "card_id": 54,
-    "card_txt": "📊 EUR/JPY · VENTA · 0.01 · Gerardo\nEntrada 173.351 → ahora 172.800\n💰 +68 pesos (+0.90R)\n\n👉 LO MEJOR AHORA: 🔒 cierra (ya pasó el tiempo de esta operación)\n\nProbabilidad desde aquí:\n🟩🟩⬜⬜⬜⬜⬜⬜⬜🟥\nTP 22% · cierre por tiempo 70% · SL 7%\n\nSi llega al TP: +151 pesos\nSi toca tu SL: -75 pesos\nℹ️ La acción sigue la regla probada con 2020–2024.\n\nSL 173.965 · TP 172.122 · ⏱ 12:10"
+    "card_txt": "📊 EUR/JPY · VENTA · 0.01 · Gerardo\nEntrada 173.351 → ahora 172.800\n💰 +68 pesos (+0.90R)\n\n👉 LO MEJOR AHORA: 🔒 cierra (ya pasó el tiempo de esta operación)\n\nProbabilidad desde aquí:\n🟩🟩⬜⬜⬜⬜⬜⬜⬜🟥\nTP 22% · cierre por tiempo 70% · SL 7%\n\nSi llega al TP: +151 pesos\nSi toca tu SL: -75 pesos\nℹ️ La acción sigue la regla probada con 2020–2024.\n\nSL 173.965 · TP 172.122 · ⏱ 12:15"
   },
   {
     "pair": "USD/CHF",
@@ -77,5 +77,23 @@
     "cerrada": "2026-12-23T05:00:00+00:00",
     "R": 1.5,
     "usd": 6.77
+  },
+  {
+    "pair": "EUR/USD",
+    "dir": 1,
+    "entry": 1.0693,
+    "sl": 1.06876,
+    "tp": 1.07011,
+    "lots": 0.02,
+    "card_id": 69,
+    "uid": "9278627146",
+    "sl0": 1.06876,
+    "id": 4,
+    "quien": "Gerardo",
+    "abierta": "2026-12-26T18:15:34.196595+00:00",
+    "gain_usd": 1.62,
+    "loss_usd": -1.08,
+    "senal": null,
+    "grupo": "intradia_15m"
   }
 ]
