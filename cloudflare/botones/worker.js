@@ -6,7 +6,7 @@
 // El webhook lo activa scan.py cuando existe el secret WORKER_URL en GitHub y el worker responde bien.
 
 const RAW = "https://raw.githubusercontent.com/Oikodatia/-fx-swing/main/data/";
-const LOTS = ["0.01", "0.02", "0.05", "0.10"];
+const LOTS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (n / 100).toFixed(2));
 const PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "XAUUSD", "EURGBP", "USDCHF", "AUDUSD", "GBPJPY"];
 const UA = { "user-agent": "Mozilla/5.0" };
 
@@ -90,12 +90,18 @@ const head = (who, p, i, lot, e) => {
   const [sl, tp] = levels(i, e);
   return `👤 ${who} · ${from6(p)} · ${side(i.dir)} · ${lot}\nEntrada ${fmt(p, e)} · SL ${fmt(p, sl)} · TP ${fmt(p, tp)}\n\n`;
 };
+const ASK = "¿Tu entrada o tu lote fueron distintos? Ajústalos y toca ✅ Correcto.\n" +
+  "Primera fila: entrada. Segunda fila: lote.";
+const lotRows = (base) => [LOTS.slice(0, 5), LOTS.slice(5)].map((r) => r.map((l) => [l, `${base}|${l}`]));
+const LOT_STEP = { l1: -1, l2: 1, l3: 10 }; // en centésimas de lote
+const newLot = (lot, k) => (Math.min(9999, Math.max(1, Math.round(Number(lot) * 100) + LOT_STEP[k])) / 100).toFixed(2);
 function confirmRows(src, p, key, uid, lot, e) {
   const [big, small] = steps(p);
   const base = `${src}|${p}|${key}|${uid}|${lot}|${e.toFixed(dec(p))}`;
   const lab = (x) => (x > 0 ? "+" : "") + (gold(p) ? x : x.toFixed(p.includes("JPY") ? 2 : 4));
   return [
     [[lab(-big), `g|a|${base}|m2`], [lab(-small), `g|a|${base}|m1`], [lab(small), `g|a|${base}|p1`], [lab(big), `g|a|${base}|p2`]],
+    [["Lote −0.01", `g|a|${base}|l1`], ["Lote +0.01", `g|a|${base}|l2`], ["Lote +0.10", `g|a|${base}|l3`]],
     [["✅ Correcto", `g|c|${base}`]],
   ];
 }
@@ -126,7 +132,7 @@ async function button(env, cq) {
     const [, , src, p, key] = parts;
     await answer(env, cq.id, "Elige tu lote");
     await send(env, `👤 ${who} · ${from6(p)}\n¿Con qué lote entraste?`,
-      [LOTS.map((l) => [l, `g|l|${src}|${p}|${key}|${uid}|${l}`])], mid);
+      lotRows(`g|l|${src}|${p}|${key}|${uid}`), mid);
     return true;
   }
   const owner = act === "n" || act === "s" ? parts[2] : parts[5];
@@ -146,20 +152,21 @@ async function button(env, cq) {
     const key = `${d}:${dist.toFixed(dec(p))}`;
     await answer(env, cq.id);
     await edit(env, mid, `👤 ${who} · ${from6(p)} · ${side(Number(d))}\n¿Con qué lote entraste?`,
-      [LOTS.map((l) => [l, `g|l|N|${p}|${key}|${uid}|${l}`])]);
+      lotRows(`g|l|N|${p}|${key}|${uid}`));
     return true;
   }
-  const [, , src, p, key, , lot] = parts;
+  let [, , src, p, key, , lot] = parts;
   const i = await info(src, p, key);
   let e = act === "l" ? await priceNow(p) : Number(parts[7]);
   if (!i || !e) { await later(); return false; }
   if (act === "a") {
     const [big, small] = steps(p);
-    e += { m2: -big, m1: -small, p1: small, p2: big }[parts[8]];
+    if (parts[8] in LOT_STEP) lot = newLot(lot, parts[8]);
+    else e += { m2: -big, m1: -small, p1: small, p2: big }[parts[8]];
   }
   if (act !== "c") {
     await answer(env, cq.id);
-    await edit(env, mid, head(who, p, i, lot, e) + "¿Tu entrada fue distinta? Ajústala con los botones y toca ✅ Correcto.",
+    await edit(env, mid, head(who, p, i, lot, e) + ASK,
       confirmRows(src, p, key, uid, lot, e));
     return true;
   }
