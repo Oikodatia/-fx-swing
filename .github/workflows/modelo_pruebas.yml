@@ -1,0 +1,24 @@
+name: Modelo señales en prueba
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  modelo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -r requirements-scan.txt pyarrow
+      - run: python modelo_pruebas.py raw
+      - run: |
+          git config user.name "escaner-bot"
+          git config user.email "escaner-bot@users.noreply.github.com"
+          git add data/modelo_pruebas.md data/models/pruebas15.pkl
+          git commit -m "Modelo de señales en prueba"
+          for i in 1 2 3 4 5; do git pull --rebase -X theirs && git push && break; sleep 5; done
