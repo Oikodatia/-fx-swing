@@ -208,9 +208,9 @@ def main() -> int:
         setups_live.run(send_telegram, now)
     except Exception as exc:
         print(f"[aviso] Setups falló: {exc}")
-    try:  # Nasdaq en observación: anota, no manda
+    try:  # señales en prueba: Nasdaq, Brent y Bitcoin
         from fx import observacion
-        observacion.run(send_telegram)
+        observacion.run(send_telegram, now, usd_mxn())
     except Exception as exc:
         print(f"[aviso] Observación falló: {type(exc).__name__}")
 
