@@ -13,8 +13,13 @@ PAIRS = {
 EXTRA_YF = {"EUR/GBP": "EURGBP=X", "USD/CHF": "CHF=X", "USD/CAD": "CAD=X", "AUD/USD": "AUDUSD=X",
             "GBP/JPY": "GBPJPY=X", "AUD/JPY": "AUDJPY=X", "NZD/USD": "NZDUSD=X"}
 
-# Tamaño de 1 lote estándar (unidades). El oro es distinto: 1 lote = 100 onzas.
-CONTRACT_SIZE = {"XAU/USD": 100}
+# Instrumentos de las señales en prueba (fx/observacion.py). Código de 6 letras, como los pares: así caben en los botones.
+PRUEBA = {"NAS/USD": "Nasdaq 100", "BRN/USD": "Brent", "BTC/USD": "Bitcoin"}
+EXTRA_YF.update({"NAS/USD": "NQ=F", "BRN/USD": "BZ=F", "BTC/USD": "BTC-USD"})
+APROX = ("NAS/USD", "BRN/USD")   # Yahoo da el futuro, ~11 min tarde; FxPro cotiza el contado
+
+# Tamaño de 1 lote estándar (unidades). El oro es distinto: 1 lote = 100 onzas. FxPro: Nasdaq 1 USD por punto, Brent 1000 barriles, 1 BTC.
+CONTRACT_SIZE = {"XAU/USD": 100, "NAS/USD": 1, "BRN/USD": 1000, "BTC/USD": 1}
 DEFAULT_CONTRACT_SIZE = 100_000
 
 # Cuenta para calcular el lotaje en las alertas de Telegram (la app web deja cambiarlo)

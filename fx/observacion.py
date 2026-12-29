@@ -1,4 +1,4 @@
-"""Señales EN PRUEBA (Nasdaq 100, Brent, Bitcoin): se mandan solo al grupo, nunca al canal de suscriptores.
+"""Señales EN PRUEBA (Nasdaq 100, Brent, Bitcoin): van al grupo (con botón y gestor) y al canal (sin gestor), siempre marcadas.
 
 Aún no pasan todos los filtros (data/nuevos_intradia.md, nuevos_swing.md, nuevos_nasdaq.md, modelo_pruebas.md).
 Los precios de Yahoo son del futuro (Nasdaq, Brent) y llegan con retraso: el mensaje da distancias, no niveles.
@@ -10,25 +10,31 @@ import pickle
 import numpy as np
 import pandas as pd
 
+from . import config
+from .notify import publish_result, publish_signal
 from .setups_live import ASIA, ROOT, _load, minute_data
 
 MODELS, LOG, META = ROOT / "data" / "models", ROOT / "data" / "observacion.json", 30
 TARDE = (13, 14, 15, 16, 17)  # hora del dato = México + 1
 H5 = pd.Timedelta(hours=5)
 # acierto, R y suerte: prueba histórica. costo = spread x 1.5 en fracción del precio; swap anual.
-NQ = {"pair": "Nasdaq 100", "yf": "NQ=F", "pip": 2, "costo": .000043 * 1.5, "swap": .05, "dec": 0, "u": "puntos", "horas": TARDE}
+NQ = {"cod": "NAS/USD", "lote": .1, "pair": "Nasdaq 100", "yf": "NQ=F", "pip": 2, "costo": .000043 * 1.5, "swap": .05, "dec": 0, "u": "puntos", "horas": TARDE}
 TIPOS = {
     "nq1h": {**NQ, "tf": "1h", "modelo": "nasdaq.pkl", "q": .99, "m": 1.0, "acierto": 66, "R": .29, "anios": "8 de 9"},
     "nq15": {**NQ, "tf": "15min", "modelo": "pruebas15.pkl", "q": .99, "m": 1.5, "acierto": 53, "R": .23, "anios": "7 de 9"},
-    "brent15": {"pair": "Petróleo Brent", "yf": "BZ=F", "pip": .02, "costo": .00023 * 1.5, "swap": .05, "dec": 2, "u": "dólares", "horas": ASIA,
+    "brent15": {"cod": "BRN/USD", "lote": .01, "pair": "Petróleo Brent", "yf": "BZ=F", "pip": .02, "costo": .00023 * 1.5, "swap": .05, "dec": 2, "u": "dólares", "horas": ASIA,
                 "tf": "15min", "modelo": "pruebas15.pkl", "q": .998, "m": 1.5, "acierto": 57, "R": .20, "anios": "7 de 9"},
-    "btc4h": {"pair": "Bitcoin", "yf": "BTC-USD", "costo": .00031 * 1.5, "swap": .20, "dec": 0, "u": "dólares", "tf": "4h", "m": 2.0, "acierto": 40, "R": .12, "anios": "8 de 10"},
-    "btc1d": {"pair": "Bitcoin", "yf": "BTC-USD", "costo": .00031 * 1.5, "swap": .20, "dec": 0, "u": "dólares", "tf": "1d", "m": 2.0, "acierto": 48, "R": .36, "anios": "6 de 9"},
+    "btc4h": {"cod": "BTC/USD", "lote": .01, "pair": "Bitcoin", "yf": "BTC-USD", "costo": .00031 * 1.5, "swap": .20, "dec": 0, "u": "dólares", "tf": "4h", "m": 2.0, "acierto": 40, "R": .12, "anios": "8 de 10"},
+    "btc1d": {"cod": "BTC/USD", "lote": .01, "pair": "Bitcoin", "yf": "BTC-USD", "costo": .00031 * 1.5, "swap": .20, "dec": 0, "u": "dólares", "tf": "1d", "m": 2.0, "acierto": 48, "R": .36, "anios": "6 de 9"},
 }
 NOMBRE = {"15min": "15m", "1h": "1h", "4h": "4h", "1d": "diario"}
 
 
-def message(k, side, dist, ref, bar_end, log):
+# grupo del gestor y duración máxima en sus velas (5m en intradía, 1h en swing)
+GESTOR = {"nq1h": ("intradia_1h", 192), "nq15": ("intradia_15m", 48), "brent15": ("intradia_15m", 48), "btc4h": ("swing", 120), "btc1d": ("swing", 720)}
+
+
+def message(k, side, dist, ref, bar_end, log, mxn=19.5):
     """bar_end en UTC."""
     s = TIPOS[k]
     f = lambda x: f"{x:,.{s['dec']}f}"
@@ -36,20 +42,22 @@ def message(k, side, dist, ref, bar_end, log):
     done = [a for a in log if a["tipo"] == k and a.get("resultado")]
     vivo = f"{sum(a['R'] > 0 for a in done)} de {len(done)} ganadas" if done else "aún sin operaciones cerradas"
     dur = {"15min": "4 h", "1h": "16 h", "4h": "5 días", "1d": "30 días"}[s["tf"]]
+    usd = config.CONTRACT_SIZE[s["cod"]] * s["lote"] * mxn
     signo = ("-", "+") if side == 1 else ("+", "-")
     L = [f"🧪 EN PRUEBA · {s['pair']} {NOMBRE[s['tf']]} · {'🟢 COMPRA' if side == 1 else '🔴 VENTA'}",
          f"Acierto histórico: {s['acierto']}% · ganó {s['anios']} años",
          f"Desde que se prueba: {vivo}", "",
-         "Desde TU precio de entrada en FxPro:",
+         "Desde TU precio de entrada:",
          f"SL: {signo[0]}{f(dist)} {s['u']}",
          f"TP: {signo[1]}{f(dist * s['m'])} {s['u']} (ganas {s['m']:g} por cada 1 que arriesgas)",
+         f"💰 Con {s['lote']:.2f} lotes: pierdes ${dist * usd:,.0f} o ganas ${dist * s['m'] * usd:,.0f} pesos",
          f"⏱ Si en {dur} no toca ninguno, cierra a mercado.", "",
-         f"Precio a las {mx:%H:%M}: ~{f(ref)}" + (" (futuro; FxPro puede marcar distinto)" if s["yf"].endswith("=F") else ""),
+         f"Precio a las {mx:%H:%M}: ~{f(ref)}" + (" (futuro; tu plataforma puede marcar distinto)" if s["yf"].endswith("=F") else ""),
          f"⚠️ No entres si desde las {mx:%H:%M} el precio ya se movió más de {f(.2 * dist)} {s['u']}."]
     otras = sorted({NOMBRE[TIPOS[a["tipo"]]["tf"]] for a in log if a["pair"] == s["pair"] and not a.get("resultado")})
     if otras:
         L.append(f"⚠️ Ya hay otra señal abierta en {s['pair']} ({', '.join(otras)}): si entras a las dos, sumas riesgo.")
-    L += ["", "Aún no está comprobado que no sea suerte."]
+    L += ["📲 ¿Entraste? Toca el botón: eliges tu lote y te llega tu tarjeta de gestión.", "", "Aún no está comprobado que no sea suerte."]
     return "\n".join(L)
 
 
@@ -127,6 +135,7 @@ def evaluate(log, bars):
             continue
         dias = (w.index[x] - w.index[0]).total_seconds() / 86400
         a["resultado"], a["R"], a["cerrada"] = res, round(R - (s["costo"] + s["swap"] * dias / 365) * e / r, 2), str(w.index[x])
+        publish_result(f"{a['pair']} (en prueba)", d, res, a["R"], a.get("canal_id"))
 
 
 def btc_bars(now):
@@ -137,7 +146,7 @@ def btc_bars(now):
     return df[~df.index.duplicated()].sort_index()
 
 
-def run(send, now=None):
+def run(send, now=None, mxn=19.5):
     now = now or pd.Timestamp.now(tz="UTC")
     log, bars, m1s, cache = [a for a in _load(LOG, []) if "tipo" in a], {}, {}, {}
     for k, s in TIPOS.items():
@@ -161,10 +170,12 @@ def run(send, now=None):
             side, dist, ref, end, prob = sig
             if any(a["tipo"] == k and a["vela_fin"] == str(end) for a in log):
                 continue
-            mid = send(message(k, side, dist, ref, end, log))
+            text, clave = message(k, side, dist, ref, end, log, mxn), f"{k}.{end:%m%d%H%M}"
+            mid = send(text, [[{"text": "📲 Entré", "callback_data": f"g|e|P|{s['cod'].replace('/', '')}|{clave}"}]])
             if mid:
                 log.append({"tipo": k, "pair": s["pair"], "side": side, "dist": dist, "ref": ref, "prob": prob, "vela_fin": str(end),
-                            "enviada": str(now.ceil("min")), "msg_id": mid})
+                            "enviada": str(now.ceil("min")), "msg_id": mid, "clave": clave, "m": s["m"],
+                            "grupo": GESTOR[k][0], "T": GESTOR[k][1], "canal_id": publish_signal(text)})
         except Exception as exc:
             print(f"[aviso] prueba {k} falló: {type(exc).__name__}")
     if any(a["pair"] == "Bitcoin" and not a.get("resultado") for a in log):

@@ -192,11 +192,11 @@ def card(op, st, dec, grp, usdmxn, now):
     P = (lambda r: r * rp) if rp else (lambda r: None)
     price_sl = lambda s: op["entry"] + d * s * st["risk"]
     side_word = "Sube" if d == 1 else "Baja"
-    lines = [f"📊 {pair} · {'COMPRA' if d == 1 else 'VENTA'} · {op.get('lots', 0.01):.2f} · {op.get('quien', '')}",
+    lines = [f"📊 {flow.name(pair)} · {'COMPRA' if d == 1 else 'VENTA'} · {op.get('lots', 0.01):.2f} · {op.get('quien', '')}",
              f"Entrada {flow.fmt(pair, op['entry'])} → ahora {flow.fmt(pair, st['price'])}",
              f"💰 {money(P(st['cur']))} ({st['cur']:+.2f}R)", ""]
     a = dec["accion"]
-    if st["k"] >= GROUPS[grp]["T"]:
+    if st["k"] >= op.get("T", GROUPS[grp]["T"]):
         a = "tiempo"
     if a == "mover":
         s = dec["move_to"]
@@ -223,6 +223,10 @@ def card(op, st, dec, grp, usdmxn, now):
                   "Si toca tu SL: " + money(P(st["stop"]))]
     if dec["fuente"] == "regla":
         lines.append("ℹ️ La acción sigue la regla probada con 2020–2024.")
+    if dec["fuente"] == "prueba":
+        lines.append("ℹ️ Señal en prueba: se deja correr a SL, TP o tiempo. Aún no hay probabilidades para este instrumento.")
+        if pair in config.APROX:
+            lines.append("⚠️ Precio aproximado y con unos 11 min de retraso. Manda lo que veas en FxPro.")
     lines += ["", f"SL {flow.fmt(pair, op['sl'])} · TP {flow.fmt(pair, op['tp'])} · "
                   f"⏱ {now.tz_convert('America/Mexico_City'):%H:%M}"]
     rows = []
@@ -238,7 +242,7 @@ def final_card(op, usdmxn=19.5):
     pair = op["pair"]
     pesos = op.get("usd", 0) * usdmxn
     icon = "✅" if pesos > 0 else "❌"
-    txt = (f"{icon} {pair} · {'COMPRA' if op['dir'] == 1 else 'VENTA'} · cerrada ({op.get('resultado', '')})\n"
+    txt = (f"{icon} {flow.name(pair)} · {'COMPRA' if op['dir'] == 1 else 'VENTA'} · cerrada ({op.get('resultado', '')})\n"
            f"Entrada {flow.fmt(pair, op['entry'])} → salida {flow.fmt(pair, op.get('salida', op['entry']))}\n"
            f"💰 {pesos:+,.0f} pesos ({op.get('R', 0):+.2f}R)")
     sug = op.get("avisos", {}).get("sugerencias", 0)
@@ -277,6 +281,30 @@ def notify(op, av, key, text, now):
     return True
 
 
+def manage_prueba(op, usdmxn, now):
+    """Nasdaq, Brent y Bitcoin: tarjeta sin modelo (los modelos se entrenaron con pares de divisas y oro)."""
+    old = op.get("offset")
+    df = flow.bars_prueba(op)
+    if df is None:
+        return False
+    grp = op.get("grupo") or "swing"
+    st = state(op, df.rename(columns=str.lower), {**GROUPS[grp], "bar": "5m"})
+    if not st:
+        return old != op.get("offset")
+    # velas de su marco: "T" está en velas de GROUPS (5m en intradía, 1h en swing)
+    st["k"] = df.index.floor(GROUPS[grp]["bar"].replace("5m", "5min")).nunique()
+    dec = {"probs": None, "ev_close": st["cur"], "ev_keep": None, "ev_move": None, "move_to": None, "accion": "seguir", "fuente": "prueba"}
+    text, rows, key = card(op, st, dec, grp, usdmxn, now)
+    changed = old != op.get("offset")
+    if op.get("card_txt") != text:
+        if not op.get("card_id"):
+            op["card_id"] = flow.send(text, rows)
+            op["card_txt"], changed = text, True
+        elif flow.edit(op["card_id"], text, rows):
+            op["card_txt"], changed = text, True
+    return notify(op, op.setdefault("avisos", {}), key, text, now) or changed
+
+
 def run(send, now, usdmxn=19.5):
     ops = _load(JOURNAL, [])
     open_ops = [o for o in ops if not o.get("resultado")]
@@ -289,6 +317,9 @@ def run(send, now, usdmxn=19.5):
         try:
             sym = config.PAIRS.get(op["pair"]) or config.EXTRA_YF.get(op["pair"])
             if not sym:
+                continue
+            if op["pair"] in config.PRUEBA:
+                changed = manage_prueba(op, usdmxn, now) or changed
                 continue
             if (sym, "1h") not in cache:
                 cache[(sym, "1h")] = _bars(sym, "1h", "60d")

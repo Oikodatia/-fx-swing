@@ -280,6 +280,22 @@ def evaluate(op: dict, h1: pd.DataFrame) -> dict | None:
     return None
 
 
+def evaluate_prueba(op: dict) -> dict | None:
+    """Velas de 5m posteriores a la entrada. Donde el precio es aproximado, exige pasar el nivel por 10% del riesgo."""
+    df = flow.bars_prueba(op)
+    if df is None:
+        return None
+    d, sl, tp = op["dir"], op["sl"], op["tp"]
+    x = 0.1 * abs(op["entry"] - op.get("sl0", op["sl"])) if op["pair"] in config.APROX else 0.0
+    for ts, row in df.iterrows():
+        end = {"cerrada": (ts + pd.Timedelta("5min")).isoformat()}
+        if (row["Low"] <= sl - x) if d == 1 else (row["High"] >= sl + x):
+            return {"resultado": "Stop", "salida": sl, **end}
+        if (row["High"] >= tp + x) if d == 1 else (row["Low"] <= tp - x):
+            return {"resultado": "Objetivo", "salida": tp, **end}
+    return None
+
+
 def close_fields(op: dict, exit_price: float) -> dict:
     risk = abs(op["entry"] - op.get("sl0", op["sl"]))
     return {"R": round((exit_price - op["entry"]) * op["dir"] / risk, 3),
@@ -475,6 +491,20 @@ def run(alerts: list[dict], send, now: pd.Timestamp, h1_loader) -> None:
     # seguir operaciones abiertas
     for op in ops:
         if op.get("resultado"):
+            continue
+        if op["pair"] in config.PRUEBA:
+            try:
+                res = evaluate_prueba(op)
+            except Exception as exc:
+                print(f"[aviso] bitácora en prueba: {type(exc).__name__}")
+                continue
+            if res:
+                op.update(res)
+                op.update(close_fields(op, res["salida"]))
+                final_card(op, flow.usdmxn())
+                send(f"{'✅' if op['usd'] > 0 else '❌'} Tu operación en {flow.name(op['pair'])} ({op['quien']}) tocó {res['resultado'].lower()}: "
+                     f"{op['usd'] * flow.usdmxn():+,.0f} pesos ({op['R']:+.2f}R)"
+                     + ("\n⚠️ Precio aproximado: confírmalo en FxPro." if op["pair"] in config.APROX else ""))
             continue
         try:
             h1 = h1_loader(config.PAIRS.get(op["pair"]) or config.EXTRA_YF[op["pair"]])

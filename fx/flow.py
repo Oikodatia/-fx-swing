@@ -77,11 +77,19 @@ def from6(s):
     return f"{s[:3]}/{s[3:]}"
 
 
+def name(pair):
+    return config.PRUEBA.get(pair, pair)
+
+
 def dec(pair):
+    if pair in config.PRUEBA:
+        return 3 if pair.startswith("BRN") else 1
     return 2 if pair.startswith("XAU") else 3 if "JPY" in pair else 5
 
 
 def steps(pair):
+    if pair in config.PRUEBA:
+        return (0.10, 0.01) if pair.startswith("BRN") else (100.0, 10.0)
     return (10.0, 1.0) if pair.startswith("XAU") else (0.10, 0.01) if "JPY" in pair else (0.0010, 0.0001)
 
 
@@ -109,6 +117,8 @@ def _stooq(pair):
 
 def spot(pair):
     """Precio de contado (como en FxPro): prueba tres fuentes en orden; None si ninguna responde."""
+    if pair in config.APROX:
+        return None
     key = ("spot", pair)
     if key in _CACHE:
         return _CACHE[key]
@@ -202,6 +212,58 @@ def gold_offset():
     return (f - s) if f and s else 0.0
 
 
+def basis_nasdaq():
+    """Futuro − índice de contado del Nasdaq: mediana de los últimos minutos que tienen en común. None si no se puede."""
+    if "ndx" not in _CACHE:
+        val = None
+        try:
+            import yfinance as yf
+            c = {}
+            for sym in ("NQ=F", "^NDX"):
+                raw = yf.download(sym, period="5d", interval="5m", progress=False, auto_adjust=False, threads=False)
+                if isinstance(raw.columns, pd.MultiIndex):
+                    raw.columns = raw.columns.get_level_values(0)
+                x = raw["Close"].astype(float).dropna()
+                c[sym] = x.tz_localize("UTC") if x.index.tz is None else x.tz_convert("UTC")
+            d = (c["NQ=F"] - c["^NDX"]).dropna().tail(36)
+            if len(d) >= 6 and d.median() < 0.03 * c["^NDX"].iloc[-1]:
+                val = float(d.median())
+        except Exception as exc:
+            print(f"[flow] base del Nasdaq: {type(exc).__name__}")
+        _CACHE["ndx"] = val
+    return _CACHE["ndx"]
+
+
+def bars_prueba(op):
+    """Velas de 5m desde que se registró la operación, en el precio del usuario. None si el dato aún no llega.
+    Nasdaq: futuro menos su diferencia con el índice. Brent: se calibra con la entrada que escribió el usuario."""
+    key = ("5m", op["pair"])
+    if key not in _CACHE:
+        import yfinance as yf
+        raw = yf.download(config.EXTRA_YF[op["pair"]], period="60d", interval="5m", progress=False, auto_adjust=False, threads=False)
+        if isinstance(raw.columns, pd.MultiIndex):
+            raw.columns = raw.columns.get_level_values(0)
+        raw = raw[["High", "Low", "Close"]].astype(float).dropna()
+        raw.index = raw.index.tz_localize("UTC") if raw.index.tz is None else raw.index.tz_convert("UTC")
+        _CACHE[key] = raw
+    df, t0 = _CACHE[key], pd.Timestamp(op["abierta"])
+    after = df[df.index >= t0.floor("5min") + pd.Timedelta("5min")]  # solo velas completas después de entrar
+    if after.empty:
+        return None
+    if op["pair"] in config.APROX:
+        off = basis_nasdaq() if op["pair"].startswith("NAS") else None
+        if off is None:
+            off = op.get("offset")
+        if off is None:
+            before = df[df.index < after.index[0]]
+            if before.empty or t0 - before.index[-1] > pd.Timedelta("15min"):
+                return None
+            off = float(before["Close"].iloc[-1]) - op["entry"]
+        op["offset"] = round(off, 4)
+        after = after - off
+    return after
+
+
 def price_now(pair):
     s = spot(pair)
     if s:
@@ -220,6 +282,16 @@ def alert_info(src, pair, key, alerts, setups):
             return None
         info = {"pair": a["pair"], "dir": int(a["signal"]), "entry": a["entry"], "sl": a["sl"], "tp": a["tp"],
                 "grupo": "swing", "senal": {k: a[k] for k in ("pair", "time", "entry", "sl", "tp")}}
+    elif src == "P":  # señal en prueba: el SL y el TP son distancias desde la entrada del usuario
+        try:
+            log = json.loads((ORO.parent / "observacion.json").read_text())
+        except Exception:
+            log = []
+        s = next((x for x in reversed(log) if x.get("clave") == key), None)
+        if not s:
+            return None
+        info = {"pair": pair, "dir": int(s["side"]), "dist": s["dist"], "m": s["m"], "grupo": s["grupo"], "T": s["T"],
+                "setup_vela": s["vela_fin"], "senal": None}
     elif src == "I":
         s = next((x for x in reversed(setups) if p6(x["pair"]) == p6(pair) and str(x["vela"])[:16] == key), None)
         if not s:
@@ -242,21 +314,23 @@ def levels(info, entry):
     """SL y TP para la entrada del usuario: los de la alerta, o a partir de la distancia sugerida."""
     if "dist" in info:
         d, dist = info["dir"], info["dist"]
-        return entry - d * dist, entry + d * 1.5 * dist
+        return entry - d * dist, entry + d * info.get("m", 1.5) * dist
     return info["sl"], info["tp"]
 
 
 def lot_rows(base):
-    return [[(l, f"{base}|{l}") for l in row] for row in (LOTS[:5], LOTS[5:])] + \
+    lots = [f"{n / 10:.2f}" for n in range(1, 11)] if "|NASUSD|" in base else LOTS  # Nasdaq: 0.01 lotes son centavos
+    return [[(l, f"{base}|{l}") for l in row] for row in (lots[:5], lots[5:])] + \
         [[("✏️ Escribir otro lote", base.replace("g|l|", "g|k|"))]]
 
 
 def confirm_text(info, who, lot, entry):
     pair, d = info["pair"], info["dir"]
     sl, tp = levels(info, entry)
-    return (f"👤 {who} · {pair} · {'COMPRA' if d == 1 else 'VENTA'} · {lot}\n"
+    return (f"👤 {who} · {name(pair)} · {'COMPRA' if d == 1 else 'VENTA'} · {lot}\n"
             f"Entrada {fmt(pair, entry)} · SL {fmt(pair, sl)} · TP {fmt(pair, tp)}\n\n"
-            f"¿Tu entrada o tu lote fueron distintos? Toca ✏️ y escríbelo exacto.\n"
+            + ("⚠️ Ese precio es aproximado: toca ✏️ y escribe tu entrada exacta de FxPro.\n" if pair in config.APROX else
+               "¿Tu entrada o tu lote fueron distintos? Toca ✏️ y escríbelo exacto.\n") +
             f"Cuando todo esté bien, toca ✅ Correcto.")
 
 
@@ -287,7 +361,7 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
                 answer(cb, "No encontré esa alerta.")
                 return
             answer(cb, "Elige tu lote")
-            send(f"👤 {who} · {pair}\n¿Con qué lote entraste?",
+            send(f"👤 {who} · {name(pair)}\n¿Con qué lote entraste?",
                  lot_rows(f"g|l|{src}|{pair6}|{key}|{uid}"), reply_to=mid)
         elif act == "n":
             _, _, owner, pair6 = parts
@@ -336,14 +410,15 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
                 return answer(cb, "El SL o el TP quedan del lado equivocado de tu entrada. Ajústala.")
             op = {"pair": pair, "dir": info["dir"], "entry": round(entry, 5), "sl": round(sl, 5), "tp": round(tp, 5),
                   "lots": float(lot), "card_id": mid, "uid": uid}
-            for k in ("grupo", "setup_vela", "offset"):
+            for k in ("grupo", "setup_vela", "offset", "T"):
                 if info.get(k) is not None:
                     op[k] = info[k]
             register(op, who, now, info.get("senal"))
             answer(cb, "Registrada ✅")
-            edit(mid, f"👤 {who} · {pair} · {'COMPRA' if info['dir'] == 1 else 'VENTA'} · {lot}\n"
+            edit(mid, f"👤 {who} · {name(pair)} · {'COMPRA' if info['dir'] == 1 else 'VENTA'} · {lot}\n"
                       f"Entrada {fmt(pair, entry)} · SL {fmt(pair, sl)} · TP {fmt(pair, tp)}\n\n"
-                      "✅ Registrada. Preparando tu tarjeta de gestión…")
+                      "✅ Registrada. " + ("Tu tarjeta de gestión aparece aquí en unos 15 minutos: el precio llega con retraso."
+                                          if pair in config.APROX else "Preparando tu tarjeta de gestión…"))
         elif act in ("w", "k"):
             answer(cb, "Toca ✏️ otra vez, por favor.")
         elif act in ("m", "x"):
@@ -358,7 +433,11 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
                 op.setdefault("avisos", {})["sl_movido"] = now.isoformat()
                 answer(cb, f"Anotado: SL en {fmt(op['pair'], op['sl'])}")
             else:
-                price = price_now(op["pair"])
+                if op["pair"] in config.APROX:  # futuro menos la diferencia medida con el precio del usuario
+                    y = yahoo_last(op["pair"])
+                    price = y - op["offset"] if y and op.get("offset") is not None else None
+                else:
+                    price = price_now(op["pair"])
                 if price is None:
                     return answer(cb, "No pude leer el precio; intenta en un minuto.")
                 close_op(op, price, now)
