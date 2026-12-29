@@ -39,12 +39,29 @@ async function get(url) {
   if (!r.ok) throw new Error(`${r.status} ${new URL(url).host}`);
   return r;
 }
-async function stooq(p) {
+// Precio de contado, como en FxPro: tres fuentes en orden.
+async function spot(p) {
+  const sources = [
+    ["swissquote", async () => {
+      const q = (await (await get(`https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${from6(p)}`)).json())[0].spreadProfilePrices.at(-1);
+      return (q.bid + q.ask) / 2;
+    }],
+    ["gold-api", async () => (gold(p) ? (await (await get("https://api.gold-api.com/price/XAU")).json()).price : null)],
+    ["stooq", async () => parseFloat((await (await get(`https://stooq.com/q/l/?s=${p.toLowerCase()}&f=sd2t2ohlc&h&e=csv`)).text()).trim().split("\n")[1].split(",")[6])],
+  ];
+  for (const [name, f] of sources) {
+    try { const v = Number(await f()); if (v > 0) return v; } catch (e) { console.log(name, e.message); }
+  }
+  return null;
+}
+// Futuro − contado del oro: lo mide scan.py cada 5 minutos (data/oro.json); si falta, se calcula aquí.
+async function goldOffset() {
   try {
-    const row = (await (await get(`https://stooq.com/q/l/?s=${p.toLowerCase()}&f=sd2t2ohlc&h&e=csv`)).text()).trim().split("\n")[1];
-    const v = parseFloat(row.split(",")[6]);
-    return v > 0 ? v : null;
-  } catch (e) { console.log("stooq", e.message); return null; }
+    const d = await (await get(`${RAW}oro.json?x=${Date.now()}`)).json();
+    if (Number.isFinite(d.off) && Date.now() - Date.parse(d.t) < 5 * 864e5) return d.off;
+  } catch (e) { console.log("oro.json", e.message); }
+  const [f, s] = await Promise.all([yahoo("XAUUSD", "1m", "1d"), spot("XAUUSD")]);
+  return f?.last && s ? f.last - s : null;
 }
 async function yahoo(p, interval, range) {
   try {
@@ -55,9 +72,12 @@ async function yahoo(p, interval, range) {
   } catch (e) { console.log("yahoo", e.message); return null; }
 }
 async function priceNow(p) {
-  const s = await stooq(p);
-  if (s || gold(p)) return s; // el futuro de Yahoo no sirve como precio de contado del oro
-  return (await yahoo(p, "1m", "1d"))?.last || null;
+  const s = await spot(p);
+  if (s) return s;
+  const y = (await yahoo(p, "1m", "1d"))?.last || null;
+  if (!y || !gold(p)) return y;
+  const off = await goldOffset();
+  return off === null ? null : y - off;
 }
 async function atr1h(p) {
   const y = await yahoo(p, "1h", "5d");
@@ -90,9 +110,8 @@ async function info(env, src, p, key) {
   if (!a) return null;
   let off = 0;
   if (gold(p)) { // las alertas del oro salen del futuro; se pasan a contado
-    const [f, s] = await Promise.all([yahoo(p, "1m", "1d"), stooq(p)]);
-    if (!f?.last || !s) return null;
-    off = f.last - s;
+    off = await goldOffset();
+    if (off === null) return null;
   }
   return { dir: Number(src === "S" ? a.signal : a.side), sl: a.sl - off, tp: a.tp - off };
 }
