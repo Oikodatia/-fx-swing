@@ -20,5 +20,33 @@
     "cerrada": "2026-12-21T15:00:00+00:00",
     "R": -1.0,
     "usd": -0.67
+  },
+  {
+    "pair": "USD/JPY",
+    "dir": 1,
+    "entry": 162.547,
+    "sl": 162.43,
+    "tp": 162.7225,
+    "lots": 0.01,
+    "card_id": 82,
+    "uid": "9278627146",
+    "sl0": 162.43,
+    "id": 4,
+    "quien": "Gerardo",
+    "abierta": "2026-12-29T00:10:40.806920+00:00",
+    "gain_usd": 1.08,
+    "loss_usd": -0.72,
+    "senal": null,
+    "grupo": "intradia_1h",
+    "card_txt": "📊 USD/JPY · COMPRA · 0.01 · Gerardo\nEntrada 162.547 → ahora 162.650\n💰 +13 pesos (+0.88R)\n\n👉 LO MEJOR AHORA: ✋ sigue igual, no muevas nada\n\nProbabilidad desde aquí:\n🟩🟩🟩🟩🟩🟩🟩🟥🟥🟥\nTP 73% · cierre por tiempo 1% · SL 26%\n\nSi llega al TP: +21 pesos\nSi toca tu SL: -14 pesos\nℹ️ La acción sigue la regla probada con 2020–2024.\n\nSL 162.430 · TP 162.722 · ⏱ 19:20",
+    "avisos": {
+      "accion": "seguir",
+      "sugerencias": 1
+    },
+    "resultado": "Manual",
+    "salida": 162.6699981689453,
+    "cerrada": "2026-12-29T01:25:38.978456+00:00",
+    "R": 1.051,
+    "usd": 0.76
   }
 ]
