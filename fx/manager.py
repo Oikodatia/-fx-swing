@@ -106,6 +106,15 @@ def candidates(cur, mfe):
     return [c for c in {-1.0, -0.5, 0.0, round(cur - 0.5, 3), round(cur - 1.0, 3), round(mfe - 1.5, 3)} if c >= -1.0]
 
 
+def suggested(op, st):
+    """Último SL sugerido, en R (None si no hay)."""
+    av = op.get("avisos", {})
+    price = av.get("sl_sug")
+    if price is None and str(av.get("accion", "")).startswith("mover:"):  # operaciones abiertas antes de este cambio
+        price = float(av["accion"].split(":", 1)[1].replace(",", ""))
+    return None if price is None else (price - op["entry"]) * op["dir"] / st["risk"]
+
+
 def decide(op, st, grp, gestor, exits_old):
     """Devuelve dict con probabilidades, valores esperados (en R) y la mejor acción."""
     g = GROUPS[grp]
@@ -145,8 +154,14 @@ def decide(op, st, grp, gestor, exits_old):
     # reglas validadas en data/salidas.md
     out["fuente"] = "regla"
     if grp == "swing":
-        s = st["mfe"] - 1.5
-        if st["mfe"] >= 1.0 and s > st["stop"] + 0.25 and s < st["cur"] - 0.1:
+        # El stop sugerido solo avanza: Yahoo a veces corrige el máximo de una vela y sin esto el nivel se regresaba.
+        s, sug = st["mfe"] - 1.5, suggested(op, st)
+        base = st["stop"] if sug is None else max(st["stop"], sug)
+        if not (st["mfe"] >= 1.0 and s > base + 0.25 and s < st["cur"] - 0.1):
+            s = sug if sug is not None and sug > st["stop"] + 0.02 else None  # sigue pendiente el último sugerido
+        if s is not None and s >= st["cur"]:
+            out["accion"], out["tocado"] = "cerrar", s
+        elif s is not None:
             out["accion"], out["move_to"] = "mover", s
             if model:
                 xs = np.array([[st[f] for f in feats]], dtype=float)
@@ -192,6 +207,9 @@ def card(op, st, dec, grp, usdmxn, now):
                          + ("" if s > 0 else f" en vez de {abs(P(-1)):,.0f}"))
     elif a == "cerrar":
         lines.append("👉 LO MEJOR AHORA: 🔒 cierra la operación")
+        if dec.get("tocado") is not None:
+            lines.append(f"   El precio ya tocó el SL que te sugerí ({flow.fmt(pair, price_sl(dec['tocado']))}). "
+                         "Si lo habías movido, ya se cerró sola: toca 🔒 Ya la cerré.")
     elif a == "tiempo":
         lines.append("👉 LO MEJOR AHORA: 🔒 cierra (ya pasó el tiempo de esta operación)")
     else:
@@ -269,6 +287,10 @@ def run(send, now, usdmxn=19.5):
                 if flow.edit(op["card_id"], text, rows):
                     op["card_txt"], changed = text, True
             av = op.setdefault("avisos", {})
+            if dec["move_to"] is not None and dec["accion"] == "mover":
+                level = round(op["entry"] + op["dir"] * dec["move_to"] * st["risk"], 5)
+                if av.get("sl_sug") != level:
+                    av["sl_sug"], changed = level, True
             if key != av.get("accion"):
                 if key != "seguir":
                     first = text.split("\n")[0].replace("📊 ", "")

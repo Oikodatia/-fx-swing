@@ -190,7 +190,8 @@ def levels(info, entry):
 
 
 def lot_rows(base):
-    return [[(l, f"{base}|{l}") for l in row] for row in (LOTS[:5], LOTS[5:])]
+    return [[(l, f"{base}|{l}") for l in row] for row in (LOTS[:5], LOTS[5:])] + \
+        [[("✏️ Escribir otro lote", base.replace("g|l|", "g|k|"))]]
 
 
 def confirm_text(info, who, lot, entry):
@@ -198,14 +199,14 @@ def confirm_text(info, who, lot, entry):
     sl, tp = levels(info, entry)
     return (f"👤 {who} · {pair} · {'COMPRA' if d == 1 else 'VENTA'} · {lot}\n"
             f"Entrada {fmt(pair, entry)} · SL {fmt(pair, sl)} · TP {fmt(pair, tp)}\n\n"
-            f"¿Tu entrada fue distinta? Toca ✏️ y escribe tu precio exacto.\n"
+            f"¿Tu entrada o tu lote fueron distintos? Toca ✏️ y escríbelo exacto.\n"
             f"Cuando todo esté bien, toca ✅ Correcto.")
 
 
 def confirm_rows(src, pair, key, uid, lot, entry):
     base = f"{src}|{p6(pair)}|{key}|{uid}|{lot}|{entry:.{dec(pair)}f}"
     return [[("✏️ Escribir mi entrada exacta", f"g|w|{base}")],  # lo atiende el worker
-            [("Lote −0.01", f"g|a|{base}|l1"), ("Lote +0.01", f"g|a|{base}|l2"), ("Lote +0.10", f"g|a|{base}|l3")],
+            [("✏️ Escribir mi lote exacto", f"g|k|{base}")],
             [("✅ Correcto", f"g|c|{base}")]]
 
 
@@ -286,7 +287,7 @@ def handle(c, ops, alerts, setups, now, register, h1_loader, close_op):
             edit(mid, f"👤 {who} · {pair} · {'COMPRA' if info['dir'] == 1 else 'VENTA'} · {lot}\n"
                       f"Entrada {fmt(pair, entry)} · SL {fmt(pair, sl)} · TP {fmt(pair, tp)}\n\n"
                       "✅ Registrada. Preparando tu tarjeta de gestión…")
-        elif act == "w":
+        elif act in ("w", "k"):
             answer(cb, "Toca ✏️ otra vez, por favor.")
         elif act in ("m", "x"):
             op = next((o for o in ops if str(o.get("id")) == parts[2] and not o.get("resultado")), None)
