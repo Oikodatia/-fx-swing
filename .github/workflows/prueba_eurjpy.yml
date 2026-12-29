@@ -1,0 +1,28 @@
+name: Prueba EURJPY y modelo Nasdaq
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prueba:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        que: [eurjpy, nasdaq]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -r requirements-scan.txt pyarrow
+      - run: python prueba_eurjpy.py ${{ matrix.que }} raw
+      - run: |
+          git config user.name "escaner-bot"
+          git config user.email "escaner-bot@users.noreply.github.com"
+          git add data/prueba_eurjpy.md data/models/nasdaq.pkl 2>/dev/null || git add data/prueba_eurjpy.md 2>/dev/null || git add data/models/nasdaq.pkl
+          git diff --cached --quiet || git commit -m "Prueba ${{ matrix.que }}"
+          for i in 1 2 3 4 5; do git pull --rebase -X theirs && git push && break; sleep 5; done
