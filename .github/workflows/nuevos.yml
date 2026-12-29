@@ -1,0 +1,60 @@
+name: Instrumentos nuevos FxPro
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  swing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -r requirements-scan.txt pyarrow
+      - run: python nuevos_swing.py raw
+      - uses: actions/upload-artifact@v4
+        with: {name: swing, path: data/nuevos_swing.*}
+
+  intradia:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        tf: ["15min", "1h"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -r requirements-scan.txt pyarrow
+      - run: python nuevos_intradia.py ${{ matrix.tf }} raw
+      - uses: actions/upload-artifact@v4
+        with:
+          name: celdas-${{ matrix.tf }}
+          path: data/setups/celdas_${{ matrix.tf }}.csv
+
+  reporte:
+    needs: [swing, intradia]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -r requirements-scan.txt pyarrow
+      - uses: actions/download-artifact@v4
+        with: {path: art}
+      - run: |
+          mkdir -p data/nuevos
+          cp art/swing/* data/ || true
+          cp art/celdas-*/*.csv data/nuevos/ || true
+          python nuevos_intradia.py reporte || true
+          git config user.name "escaner-bot"
+          git config user.email "escaner-bot@users.noreply.github.com"
+          git add data/nuevos_swing.* data/nuevos_intradia.md data/nuevos || true
+          git diff --cached --quiet || git commit -m "Instrumentos nuevos"
+          for i in 1 2 3 4 5; do git pull --rebase -X theirs && git push && break; sleep 5; done
