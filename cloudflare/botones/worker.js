@@ -11,9 +11,13 @@ const PAIRS = ["EURUSD", "GBPUSD", "USDJPY", "EURJPY", "XAUUSD", "EURGBP", "USDC
 const UA = { "user-agent": "Mozilla/5.0" };
 
 const from6 = (s) => `${s.slice(0, 3)}/${s.slice(3)}`;
+const PRUEBA = { NASUSD: "Nasdaq 100", BRNUSD: "Brent", BTCUSD: "Bitcoin" }; // señales en prueba
+const APROX = ["NASUSD", "BRNUSD"]; // solo hay precio del futuro, con retraso
+const YF = { NASUSD: "NQ=F", BRNUSD: "BZ=F", BTCUSD: "BTC-USD", XAUUSD: "GC=F" };
+const name = (p) => PRUEBA[p] || from6(p);
 const gold = (p) => p.startsWith("XAU");
-const dec = (p) => (gold(p) ? 2 : p.includes("JPY") ? 3 : 5);
-const steps = (p) => (gold(p) ? [10, 1] : p.includes("JPY") ? [0.1, 0.01] : [0.001, 0.0001]);
+const dec = (p) => (p === "BRNUSD" ? 3 : PRUEBA[p] ? 1 : gold(p) ? 2 : p.includes("JPY") ? 3 : 5);
+const steps = (p) => (p === "BRNUSD" ? [0.1, 0.01] : PRUEBA[p] ? [100, 10] : gold(p) ? [10, 1] : p.includes("JPY") ? [0.1, 0.01] : [0.001, 0.0001]);
 const fmt = (p, x) => x.toLocaleString("en-US", { minimumFractionDigits: dec(p), maximumFractionDigits: dec(p) });
 const side = (d) => (d === 1 ? "COMPRA" : "VENTA");
 
@@ -41,6 +45,7 @@ async function get(url) {
 }
 // Precio de contado, como en FxPro: tres fuentes en orden.
 async function spot(p) {
+  if (APROX.includes(p)) return null;
   const sources = [
     ["swissquote", async () => {
       const q = (await (await get(`https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/${from6(p)}`)).json())[0].spreadProfilePrices.at(-1);
@@ -65,7 +70,7 @@ async function goldOffset() {
 }
 async function yahoo(p, interval, range) {
   try {
-    const sym = gold(p) ? "GC=F" : `${p}=X`;
+    const sym = YF[p] || `${p}=X`;
     const j = await (await get(`https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=${interval}&range=${range}`)).json();
     const res = j.chart.result[0];
     return { last: res.meta.regularMarketPrice || null, q: res.indicators.quote[0] };
@@ -104,6 +109,10 @@ async function info(env, src, p, key) {
     const [d, dist] = key.split(":");
     return { dir: Number(d), dist: Number(dist) };
   }
+  if (src === "P") { // en prueba: SL y TP son distancias desde la entrada del usuario
+    const s = (await signals(env, "observacion.json")).find((x) => x.clave === key);
+    return s ? { dir: Number(s.side), dist: s.dist, m: s.m } : null;
+  }
   const list = await signals(env, src === "S" ? "alerts.json" : "setups_log.json");
   const a = list.reverse().find((x) => x.pair.replace("/", "") === p &&
     (src === "S" ? x.time.slice(0, 13) : String(x.vela).slice(0, 16)) === key);
@@ -115,22 +124,25 @@ async function info(env, src, p, key) {
   }
   return { dir: Number(src === "S" ? a.signal : a.side), sl: a.sl - off, tp: a.tp - off };
 }
-const levels = (i, e) => (i.dist ? [e - i.dir * i.dist, e + i.dir * 1.5 * i.dist] : [i.sl, i.tp]);
+const levels = (i, e) => (i.dist ? [e - i.dir * i.dist, e + i.dir * (i.m || 1.5) * i.dist] : [i.sl, i.tp]);
 const head = (who, p, i, lot, e) => {
   const [sl, tp] = levels(i, e);
-  return `👤 ${who} · ${from6(p)} · ${side(i.dir)} · ${lot}\nEntrada ${fmt(p, e)} · SL ${fmt(p, sl)} · TP ${fmt(p, tp)}\n\n`;
+  return `👤 ${who} · ${name(p)} · ${side(i.dir)} · ${lot}\nEntrada ${fmt(p, e)} · SL ${fmt(p, sl)} · TP ${fmt(p, tp)}\n\n`;
 };
 const ASK = "¿Tu entrada o tu lote fueron distintos? Toca ✏️ y escríbelo exacto.\nCuando todo esté bien, toca ✅ Correcto.";
-const lotRows = (base) => [...[LOTS.slice(0, 5), LOTS.slice(5)].map((r) => r.map((l) => [l, `${base}|${l}`])),
+const askFor = (p, falta) => (falta ? "⚠️ Ese precio es aproximado. Toca ✏️ y escribe tu entrada exacta de FxPro para continuar." : ASK);
+const LOTS_NAS = LOTS.map((l) => (Number(l) * 10).toFixed(2)); // Nasdaq: 0.01 lotes son centavos
+const lotRows = (base, L = base.includes("|NASUSD|") ? LOTS_NAS : LOTS) => [...[L.slice(0, 5), L.slice(5)].map((r) => r.map((l) => [l, `${base}|${l}`])),
   [["✏️ Escribir otro lote", base.replace("g|l|", "g|k|")]]];
 const LOT_STEP = { l1: -1, l2: 1, l3: 10 }; // en centésimas de lote
 const newLot = (lot, k) => (Math.min(9999, Math.max(1, Math.round(Number(lot) * 100) + LOT_STEP[k])) / 100).toFixed(2);
-function confirmRows(src, p, key, uid, lot, e) {
-  const base = `${src}|${p}|${key}|${uid}|${lot}|${e.toFixed(dec(p))}`;
+function confirmRows(src, p, key, uid, lot, e, falta = false) {
+  // con precio aproximado, la entrada ya escrita por el usuario se marca con un decimal extra (ver "falta" en typedPrice)
+  const base = `${src}|${p}|${key}|${uid}|${lot}|${e.toFixed(dec(p) + (APROX.includes(p) && !falta ? 1 : 0))}`;
   return [
     [["✏️ Escribir mi entrada exacta", `g|w|${base}`]],
     [["✏️ Escribir mi lote exacto", `g|k|${base}`]],
-    [["✅ Correcto", `g|c|${base}`]],
+    ...(falta ? [] : [[["✅ Correcto", `g|c|${base}`]]]),
   ];
 }
 
@@ -160,7 +172,7 @@ async function button(env, cq) {
   if (act === "e") {
     const [, , src, p, key] = parts;
     await answer(env, cq.id, "Elige tu lote");
-    await send(env, `👤 ${who} · ${from6(p)}\n¿Con qué lote entraste?`,
+    await send(env, `👤 ${who} · ${name(p)}\n¿Con qué lote entraste?`,
       lotRows(`g|l|${src}|${p}|${key}|${uid}`), mid);
     return true;
   }
@@ -170,7 +182,7 @@ async function button(env, cq) {
   if (act === "n") {
     const p = parts[3];
     await answer(env, cq.id);
-    await edit(env, mid, `👤 ${who} · ${from6(p)}\n¿Compra o venta?`,
+    await edit(env, mid, `👤 ${who} · ${name(p)}\n¿Compra o venta?`,
       [[["🟢 Compra", `g|s|${uid}|${p}|1`], ["🔴 Venta", `g|s|${uid}|${p}|-1`]]]);
     return true;
   }
@@ -180,7 +192,7 @@ async function button(env, cq) {
     if (!dist) { await later(); return false; }
     const key = `${d}:${dist.toFixed(dec(p))}`;
     await answer(env, cq.id);
-    await edit(env, mid, `👤 ${who} · ${from6(p)} · ${side(Number(d))}\n¿Con qué lote entraste?`,
+    await edit(env, mid, `👤 ${who} · ${name(p)} · ${side(Number(d))}\n¿Con qué lote entraste?`,
       lotRows(`g|l|N|${p}|${key}|${uid}`));
     return true;
   }
@@ -190,7 +202,7 @@ async function button(env, cq) {
     await answer(env, cq.id, esLote ? "Escribe tu lote" : "Escribe tu precio");
     const ej = esLote ? lot || "0.25" : fmt(p, Number(parts[7])).replace(/,/g, "");
     const r = await tg(env, "sendMessage", { chat_id: env.CHAT_ID, parse_mode: "HTML",
-      text: `✏️ <a href="tg://user?id=${uid}">${who.replace(/[<>&]/g, "")}</a>, escribe ${esLote ? "tu lote" : "tu precio de entrada"} en ${from6(p)}.\nEjemplo: ${ej}`,
+      text: `✏️ <a href="tg://user?id=${uid}">${who.replace(/[<>&]/g, "")}</a>, escribe ${esLote ? "tu lote" : "tu precio de entrada"} en ${name(p)}.\nEjemplo: ${ej}`,
       reply_parameters: { message_id: mid, allow_sending_without_reply: true },
       reply_markup: { force_reply: true, selective: true, input_field_placeholder: ej } });
     if (!r.ok) throw new Error("no se pudo pedir el precio");
@@ -209,8 +221,9 @@ async function button(env, cq) {
   }
   if (act !== "c") {
     await answer(env, cq.id);
-    await edit(env, mid, head(who, p, i, lot, e) + ASK,
-      confirmRows(src, p, key, uid, lot, e));
+    const falta = act === "l" && APROX.includes(p); // no deja confirmar con el precio del futuro
+    await edit(env, mid, head(who, p, i, lot, e) + askFor(p, falta),
+      confirmRows(src, p, key, uid, lot, e, falta));
     return true;
   }
   const [sl, tp] = levels(i, e);
@@ -220,7 +233,7 @@ async function button(env, cq) {
   }
   await queue(env, cq._upd); // primero se guarda; después se avisa
   await answer(env, cq.id, "Recibida ✅");
-  await edit(env, mid, head(who, p, i, lot, e) + "✅ Recibida. Tu tarjeta de gestión aparece aquí en unos 5 minutos.");
+  await edit(env, mid, head(who, p, i, lot, e) + `✅ Recibida. Tu tarjeta de gestión aparece aquí en unos ${APROX.includes(p) ? 20 : 5} minutos.`);
   return true;
 }
 
@@ -262,7 +275,7 @@ async function typedPrice(env, msg) {
   } else {
     e = readPrice(msg.text, Number(old));
     if (!e) {
-      await send(env, `No entendí ese precio para ${from6(p)}. Escríbelo solo con números, por ejemplo ${old}. Vuelve a tocar ✏️ para intentarlo.`, [], msg.message_id);
+      await send(env, `No entendí ese precio para ${name(p)}. Escríbelo solo con números, por ejemplo ${old}. Vuelve a tocar ✏️ para intentarlo.`, [], msg.message_id);
       return true;
     }
   }
@@ -272,14 +285,15 @@ async function typedPrice(env, msg) {
     return true;
   }
   const [sl, tp] = levels(i, e);
+  const falta = esLote && APROX.includes(p) && !((old || "").split(".")[1]?.length > dec(p));
   const mal = (sl - e) * i.dir >= 0 || (tp - e) * i.dir <= 0;
   const r = await edit(env, w.card, head(msg.from.first_name || "?", p, i, lot, e) +
-    (mal ? "⚠️ Con esa entrada, el SL o el TP de la alerta quedan del lado equivocado. Revisa el precio." : ASK),
-    confirmRows(src, p, key, uid, lot, e));
+    (mal ? "⚠️ Con esa entrada, el SL o el TP de la alerta quedan del lado equivocado. Revisa el precio." : askFor(p, falta)),
+    confirmRows(src, p, key, uid, lot, e, falta));
   if (!r.ok && !/not modified/.test(r.description || "")) return true;
   await env.DB.prepare("DELETE FROM pend WHERE mid = ?").bind(w.mid).run();
   await tg(env, "deleteMessage", { chat_id: env.CHAT_ID, message_id: w.mid }); // limpia la pregunta
-  await send(env, `✅ ${esLote ? `Lote ${lot}` : `Entrada ${fmt(p, e)}`}. Ahora toca ✅ Correcto en tu tarjeta.`, [], w.card);
+  await send(env, `✅ ${esLote ? `Lote ${lot}` : `Entrada ${fmt(p, e)}`}. ${falta ? "Ahora toca ✏️ Escribir mi entrada exacta" : "Ahora toca ✅ Correcto en tu tarjeta"}.`, [], w.card);
   return true;
 }
 
