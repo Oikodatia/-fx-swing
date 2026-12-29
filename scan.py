@@ -208,6 +208,11 @@ def main() -> int:
         setups_live.run(send_telegram, now)
     except Exception as exc:
         print(f"[aviso] Setups falló: {exc}")
+    try:  # Nasdaq en observación: anota, no manda
+        from fx import observacion
+        observacion.run(send_telegram)
+    except Exception as exc:
+        print(f"[aviso] Observación falló: {type(exc).__name__}")
 
     # 4c) Mensaje diario de sistema activo (8 am México)
     try:
