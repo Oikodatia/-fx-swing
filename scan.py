@@ -15,11 +15,11 @@ from pathlib import Path
 
 import pandas as pd
 
-from fx import config, journal, news, risk, store
+from fx import config, flow, journal, news, risk, store
 from fx.backtest import run_backtest, stats
 from fx.backtest import costs, open_trade
 from fx.data import download, drop_open_candle, load_pair
-from fx.notify import alert_buttons, channel_id, format_alert, publish_result, publish_signal, send_telegram
+from fx.notify import alert_buttons, format_alert, publish_result, publish_signal, send_telegram
 from fx.strategy import add_indicators, latest_signal
 
 ALERTS_FILE = Path(__file__).parent / "data" / "alerts.json"
@@ -98,6 +98,11 @@ def main() -> int:
     print(f"Filtro de noticias: {'ACTIVADO' if use_news else 'desactivado'}"
           + ("" if not use_news else f" ({'calendario no disponible' if events is None else str(len(events)) + ' noticias fuertes esta semana'})"))
 
+    try:
+        flow.update_gold_offset()
+    except Exception as exc:
+        print(f"[aviso] contado del oro: {exc}")
+
     # 1) Datos y estado de cada par
     frames, status, errors = {}, {}, 0
     tf = config.STRATEGY["timeframe"]
@@ -153,19 +158,17 @@ def main() -> int:
                 info["_hist"] = stats(run_backtest(h4, **costs(pair)))
             except Exception as exc:
                 print(f"[aviso] historial de {pair}: {exc}")
-            record["msg_id"] = send_telegram(format_alert(pair, info, "\n".join(notes)), alert_buttons(pair, info["time"]))
+            pub = dict(info)
+            if pair.startswith("XAU"):  # la señal sale del futuro: se publica en precio de contado, como en FxPro
+                off = flow.gold_offset()
+                for k in ("entry", "sl", "tp"):
+                    pub[k] = info[k] - off
+                if not off:
+                    notes.append("⚠️ Oro: precios del futuro; en tu plataforma pueden estar unos dólares más abajo. Usa las distancias, no los precios exactos.")
+            record["msg_id"] = send_telegram(format_alert(pair, pub, "\n".join(notes)), alert_buttons(pair, info["time"]))
             record["lots"] = 0.01
             try:
-                if channel_id():
-                    pub, extra = dict(info), list(notes)
-                    if pair.startswith("XAU"):  # el oro sale del futuro: a los suscriptores se les da en precio de contado
-                        from fx import flow
-                        off = flow.gold_offset()
-                        for k in ("entry", "sl", "tp"):
-                            pub[k] = info[k] - off
-                        if not off:
-                            extra.append("⚠️ Oro: precios del futuro; en tu plataforma pueden estar unos dólares más abajo. Usa las distancias, no los precios exactos.")
-                    record["canal_id"] = publish_signal(format_alert(pair, pub, "\n".join(extra)))
+                record["canal_id"] = publish_signal(format_alert(pair, pub, "\n".join(notes)))
             except Exception as exc:
                 print(f"[canal] {pair}: {exc}")
             open_sides[pair] = side
