@@ -101,15 +101,16 @@ const head = (who, p, i, lot, e) => {
   const [sl, tp] = levels(i, e);
   return `👤 ${who} · ${from6(p)} · ${side(i.dir)} · ${lot}\nEntrada ${fmt(p, e)} · SL ${fmt(p, sl)} · TP ${fmt(p, tp)}\n\n`;
 };
-const ASK = "¿Tu entrada fue distinta? Toca ✏️ y escribe tu precio exacto.\nCuando todo esté bien, toca ✅ Correcto.";
-const lotRows = (base) => [LOTS.slice(0, 5), LOTS.slice(5)].map((r) => r.map((l) => [l, `${base}|${l}`]));
+const ASK = "¿Tu entrada o tu lote fueron distintos? Toca ✏️ y escríbelo exacto.\nCuando todo esté bien, toca ✅ Correcto.";
+const lotRows = (base) => [...[LOTS.slice(0, 5), LOTS.slice(5)].map((r) => r.map((l) => [l, `${base}|${l}`])),
+  [["✏️ Escribir otro lote", base.replace("g|l|", "g|k|")]]];
 const LOT_STEP = { l1: -1, l2: 1, l3: 10 }; // en centésimas de lote
 const newLot = (lot, k) => (Math.min(9999, Math.max(1, Math.round(Number(lot) * 100) + LOT_STEP[k])) / 100).toFixed(2);
 function confirmRows(src, p, key, uid, lot, e) {
   const base = `${src}|${p}|${key}|${uid}|${lot}|${e.toFixed(dec(p))}`;
   return [
     [["✏️ Escribir mi entrada exacta", `g|w|${base}`]],
-    [["Lote −0.01", `g|a|${base}|l1`], ["Lote +0.01", `g|a|${base}|l2`], ["Lote +0.10", `g|a|${base}|l3`]],
+    [["✏️ Escribir mi lote exacto", `g|k|${base}`]],
     [["✅ Correcto", `g|c|${base}`]],
   ];
 }
@@ -135,7 +136,7 @@ async function button(env, cq) {
   const uid = String(cq.from.id), who = cq.from.first_name || "?", mid = cq.message.message_id;
   const parts = cq.data.split("|"), act = parts[1];
   const later = () => answer(env, cq.id, "Recibido ✅ Se aplica en unos 5 minutos.");
-  if (parts[0] !== "g" || !["e", "n", "s", "l", "a", "c", "w"].includes(act)) { await later(); return false; }
+  if (parts[0] !== "g" || !["e", "n", "s", "l", "a", "c", "w", "k"].includes(act)) { await later(); return false; }
 
   if (act === "e") {
     const [, , src, p, key] = parts;
@@ -165,17 +166,18 @@ async function button(env, cq) {
     return true;
   }
   let [, , src, p, key, , lot] = parts;
-  if (act === "w") { // pide el precio como respuesta a un mensaje: así llega aunque el bot tenga privacidad de grupo
-    await answer(env, cq.id, "Escribe tu precio");
-    const ej = fmt(p, Number(parts[7])).replace(/,/g, "");
+  if (act === "w" || act === "k") { // pide el precio como respuesta a un mensaje: así llega aunque el bot tenga privacidad de grupo
+    const esLote = act === "k";
+    await answer(env, cq.id, esLote ? "Escribe tu lote" : "Escribe tu precio");
+    const ej = esLote ? lot || "0.25" : fmt(p, Number(parts[7])).replace(/,/g, "");
     const r = await tg(env, "sendMessage", { chat_id: env.CHAT_ID, parse_mode: "HTML",
-      text: `✏️ <a href="tg://user?id=${uid}">${who.replace(/[<>&]/g, "")}</a>, escribe tu precio de entrada en ${from6(p)}.\nEjemplo: ${ej}`,
+      text: `✏️ <a href="tg://user?id=${uid}">${who.replace(/[<>&]/g, "")}</a>, escribe ${esLote ? "tu lote" : "tu precio de entrada"} en ${from6(p)}.\nEjemplo: ${ej}`,
       reply_parameters: { message_id: mid, allow_sending_without_reply: true },
       reply_markup: { force_reply: true, selective: true, input_field_placeholder: ej } });
     if (!r.ok) throw new Error("no se pudo pedir el precio");
     await env.DB.prepare("DELETE FROM pend WHERE card = ? OR t < ?").bind(mid, Date.now() - 864e5).run();
     await env.DB.prepare("INSERT OR REPLACE INTO pend (mid, uid, t, card, base) VALUES (?, ?, ?, ?, ?)")
-      .bind(r.result.message_id, uid, Date.now(), mid, parts.slice(2).join("|")).run();
+      .bind(r.result.message_id, uid, Date.now(), mid, (esLote ? "LOTE~" : "") + parts.slice(2).join("|")).run();
     return true;
   }
   const i = await info(env, src, p, key);
@@ -210,7 +212,13 @@ function readPrice(text, ref) {
   return [s.replace(/,/g, ""), s.replace(/\./g, "").replace(",", "."), s.replace(",", ".")]
     .map(Number).find((x) => x > 0 && Math.abs(x / ref - 1) < 0.05) || null;
 }
-// Precio de entrada escrito por el usuario. true si era eso y ya quedó resuelto.
+// "1", "1.0", "0,25"… → "1.00", "0.25". De 0.01 a 99.99, en pasos de 0.01.
+function readLot(text) {
+  const s = text.replace(/\s|lotes?/gi, "").replace(",", ".");
+  if (!/^\d{0,2}(\.\d{1,2}0*)?$/.test(s) || !s) return null;
+  return Number(s) >= 0.01 ? Number(s).toFixed(2) : null;
+}
+// Precio de entrada o lote escrito por el usuario. true si era eso y ya quedó resuelto.
 async function typedPrice(env, msg) {
   const uid = String(msg.from.id), re = msg.reply_to_message?.message_id;
   const q = re ? env.DB.prepare("SELECT * FROM pend WHERE mid = ?").bind(re)
@@ -218,11 +226,26 @@ async function typedPrice(env, msg) {
   const w = (await q.all()).results[0];
   if (!w || (!re && !/^[\d.,\s$]+$/.test(msg.text))) return false;
   if (w.uid !== uid) return true; // es de otra persona
-  const [src, p, key, , lot, old] = w.base.split("|");
-  const e = readPrice(msg.text, Number(old));
-  if (!e) {
-    await send(env, `No entendí ese precio para ${from6(p)}. Escríbelo solo con números, por ejemplo ${old}. Vuelve a tocar ✏️ para intentarlo.`, [], msg.message_id);
-    return true;
+  const esLote = w.base.startsWith("LOTE~");
+  let [src, p, key, , lot, old] = w.base.replace("LOTE~", "").split("|");
+  let e;
+  if (esLote) {
+    lot = readLot(msg.text);
+    if (!lot) {
+      await send(env, "No entendí ese lote. Escríbelo solo con números, de 0.01 a 99.99, por ejemplo 1.00. Vuelve a tocar ✏️ para intentarlo.", [], msg.message_id);
+      return true;
+    }
+    e = Number(old) || await priceNow(p); // sin precio aún: viene del primer menú de lotes
+    if (!e) {
+      await send(env, "No pude leer el precio en este momento. Intenta de nuevo en un minuto.", [], msg.message_id);
+      return true;
+    }
+  } else {
+    e = readPrice(msg.text, Number(old));
+    if (!e) {
+      await send(env, `No entendí ese precio para ${from6(p)}. Escríbelo solo con números, por ejemplo ${old}. Vuelve a tocar ✏️ para intentarlo.`, [], msg.message_id);
+      return true;
+    }
   }
   const i = await info(env, src, p, key);
   if (!i) {
@@ -237,7 +260,7 @@ async function typedPrice(env, msg) {
   if (!r.ok && !/not modified/.test(r.description || "")) return true;
   await env.DB.prepare("DELETE FROM pend WHERE mid = ?").bind(w.mid).run();
   await tg(env, "deleteMessage", { chat_id: env.CHAT_ID, message_id: w.mid }); // limpia la pregunta
-  await send(env, `✅ Entrada ${fmt(p, e)}. Ahora toca ✅ Correcto en tu tarjeta.`, [], w.card);
+  await send(env, `✅ ${esLote ? `Lote ${lot}` : `Entrada ${fmt(p, e)}`}. Ahora toca ✅ Correcto en tu tarjeta.`, [], w.card);
   return true;
 }
 
