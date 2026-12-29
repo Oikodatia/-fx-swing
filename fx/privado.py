@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 BUNDLE, WRAPPED = DATA / "privado.enc", DATA / "llave.enc"
-FILES = ("alerts.json", "setups_log.json", "setups_state.json", "status.json", "journal.json")
+FILES = ("alerts.json", "setups_log.json", "setups_state.json", "status.json", "journal.json", "observacion.json")
 
 
 def _token():
