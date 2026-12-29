@@ -247,6 +247,36 @@ def final_card(op, usdmxn=19.5):
     return bool(op.get("card_id")) and flow.edit(op["card_id"], txt)
 
 
+def notify(op, av, key, text, now):
+    """Manda un 🔔 cuando cambia la mejor acción y marca el anterior como vencido. True si cambió algo que guardar."""
+    last = av.get("accion")
+    if key == last:
+        return av.pop("calma", None) is not None
+    first = "🔔 " + text.split("\n")[0].replace("📊 ", "")
+
+    def expire():
+        if av.get("aviso_id"):
+            flow.edit(av["aviso_id"], f"{av['aviso_txt']}\n⚠️ Ya no aplica ({now.tz_convert('America/Mexico_City'):%H:%M})")
+            av.pop("aviso_id"), av.pop("aviso_txt", None)
+
+    if key == "seguir":
+        if last in ("cerrar", "tiempo"):
+            av["calma"] = av.get("calma", 0) + 1
+            if av["calma"] < 2:  # espera dos revisiones seguidas para no avisar en cada vaivén
+                return True
+            expire()
+            flow.send(f"{first}\n✋ Ya no hace falta cerrar: sigue igual\nMira tu tarjeta ☝️", reply_to=op["card_id"])
+    else:
+        expire()
+        act_line = next(l for l in text.split("\n") if l.startswith("👉")).replace("👉 LO MEJOR AHORA: ", "")
+        av["aviso_txt"] = f"{first}\n{act_line}"
+        av["aviso_id"] = flow.send(f"{av['aviso_txt']}\nMira tu tarjeta ☝️", reply_to=op["card_id"])
+        av["sugerencias"] = av.get("sugerencias", 0) + 1
+    av["accion"] = key
+    av.pop("calma", None)
+    return True
+
+
 def run(send, now, usdmxn=19.5):
     ops = _load(JOURNAL, [])
     open_ops = [o for o in ops if not o.get("resultado")]
@@ -291,14 +321,7 @@ def run(send, now, usdmxn=19.5):
                 level = round(op["entry"] + op["dir"] * dec["move_to"] * st["risk"], 5)
                 if av.get("sl_sug") != level:
                     av["sl_sug"], changed = level, True
-            if key != av.get("accion"):
-                if key != "seguir":
-                    first = text.split("\n")[0].replace("📊 ", "")
-                    act_line = next(l for l in text.split("\n") if l.startswith("👉"))
-                    flow.send(f"🔔 {first}\n{act_line.replace('👉 LO MEJOR AHORA: ', '')}\nMira tu tarjeta ☝️",
-                              reply_to=op["card_id"])
-                    av["sugerencias"] = av.get("sugerencias", 0) + 1
-                av["accion"], changed = key, True
+            changed = notify(op, av, key, text, now) or changed
         except Exception as exc:
             print(f"[aviso] gestión {op.get('pair')}: {exc}")
     if changed:
