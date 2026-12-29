@@ -9,14 +9,17 @@ Los botones mandan datos cortos (callback_data, máx. 64 bytes):
   g|m|ID|SL  /  g|x|ID                      en la tarjeta: ya moví el SL / ya la cerré
 Para "Nueva operación" la CLAVE es "DIR:DISTANCIA_SL".
 """
+import json
 import os
 from io import StringIO
+from pathlib import Path
 
 import pandas as pd
 import requests
 
 from . import config
 
+ORO = Path(__file__).resolve().parent.parent / "data" / "oro.json"  # diferencia futuro − contado
 LOTS = tuple(f"{n / 100:.2f}" for n in range(1, 11))
 LOT_STEP = {"l1": -1, "l2": 1, "l3": 10}  # en centésimas de lote
 PAIRS = ["EUR/USD", "GBP/USD", "USD/JPY", "EUR/JPY", "XAU/USD", "EUR/GBP", "USD/CHF", "AUD/USD", "GBP/JPY"]
@@ -86,18 +89,38 @@ def fmt(pair, x):
     return f"{x:,.{dec(pair)}f}"
 
 
+def _swissquote(pair):
+    j = requests.get(f"https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/{pair}", timeout=10).json()
+    q = j[0]["spreadProfilePrices"][-1]
+    return (q["bid"] + q["ask"]) / 2
+
+
+def _goldapi(pair):
+    if not pair.startswith("XAU"):
+        return None
+    return float(requests.get("https://api.gold-api.com/price/XAU", timeout=10).json()["price"])
+
+
+def _stooq(pair):
+    txt = requests.get(f"https://stooq.com/q/l/?s={p6(pair).lower()}&f=sd2t2ohlc&h&e=csv", timeout=10).text
+    v = pd.read_csv(StringIO(txt))["Close"].iloc[0]
+    return float(v) if pd.notna(v) else None
+
+
 def spot(pair):
-    """Precio de contado (como en FxPro) desde Stooq; None si no responde."""
+    """Precio de contado (como en FxPro): prueba tres fuentes en orden; None si ninguna responde."""
     key = ("spot", pair)
     if key in _CACHE:
         return _CACHE[key]
     val = None
-    try:
-        txt = requests.get(f"https://stooq.com/q/l/?s={p6(pair).lower()}&f=sd2t2ohlc&h&e=csv", timeout=10).text
-        v = pd.read_csv(StringIO(txt))["Close"].iloc[0]
-        val = float(v) if pd.notna(v) and float(v) > 0 else None
-    except Exception as exc:
-        print(f"[flow] stooq {pair}: {exc}")
+    for src in (_swissquote, _goldapi, _stooq):
+        try:
+            v = src(pair)
+            if v and v > 0:
+                val = v
+                break
+        except Exception as exc:
+            print(f"[flow] {src.__name__[1:]} falló: {type(exc).__name__}")
     _CACHE[key] = val
     return val
 
@@ -139,8 +162,42 @@ def yahoo_last_sym(sym):
         return None
 
 
+def update_gold_offset(now=None):
+    """Mide futuro − contado comparando el mismo minuto (Yahoo trae el futuro con retraso) y guarda la mediana de 3 h."""
+    now = now or pd.Timestamp.now(tz="UTC")
+    try:
+        d = json.loads(ORO.read_text())
+    except Exception:
+        d = {}
+    samples = [x for x in d.get("samples", []) if now - pd.Timestamp(x[0]) < pd.Timedelta(hours=3)]
+    s = spot("XAU/USD")
+    if s:
+        samples.append([now.floor("min").isoformat(), round(s, 2)])
+    try:
+        import yfinance as yf
+        raw = yf.download("GC=F", period="1d", interval="1m", progress=False, auto_adjust=False, threads=False)
+        if isinstance(raw.columns, pd.MultiIndex):
+            raw.columns = raw.columns.get_level_values(0)
+        c = raw["Close"].astype(float).dropna()
+        c.index = c.index.tz_localize("UTC") if c.index.tz is None else c.index.tz_convert("UTC")
+        diffs = [float(c[t]) - p for t, p in ((pd.Timestamp(t), p) for t, p in samples) if t in c.index]
+        diffs = [x for x in diffs if abs(x) < 80]
+        if diffs:
+            d["off"], d["t"] = round(float(pd.Series(diffs).median()), 2), now.isoformat()
+    except Exception as exc:
+        print(f"[flow] futuro del oro falló: {type(exc).__name__}")
+    d["samples"] = samples
+    ORO.write_text(json.dumps(d))
+
+
 def gold_offset():
     """Diferencia entre el oro de Yahoo (futuros) y el de contado. 0 si no se puede medir."""
+    try:
+        d = json.loads(ORO.read_text())
+        if pd.Timestamp.now(tz="UTC") - pd.Timestamp(d["t"]) < pd.Timedelta(days=5):
+            return d["off"]
+    except Exception:
+        pass
     f, s = yahoo_last("XAU/USD"), spot("XAU/USD")
     return (f - s) if f and s else 0.0
 
