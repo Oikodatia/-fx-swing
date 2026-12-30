@@ -24,6 +24,43 @@
   {
     "pair": "USD/JPY",
     "dir": 1,
+    "entry": 162.501,
+    "sl": 162.30091,
+    "tp": 163.4052,
+    "lots": 0.03,
+    "card_id": 74,
+    "uid": "9278627146",
+    "grupo": "swing",
+    "sl0": 162.30091,
+    "id": 3,
+    "quien": "Gerardo",
+    "abierta": "2026-12-28T16:15:58.515441+00:00",
+    "gain_usd": 16.6,
+    "loss_usd": -3.7,
+    "senal": {
+      "pair": "USD/JPY",
+      "time": "2026-12-28T04:00:00+00:00",
+      "entry": 162.66900634765625,
+      "sl": 162.30090747636302,
+      "tp": 163.4052040902427
+    },
+    "card_txt": "📊 USD/JPY · COMPRA · 0.03 · Gerardo\nEntrada 162.501 → ahora 162.552\n💰 +19 pesos (+0.25R)\n\n👉 LO MEJOR AHORA: 🔒 cierra la operación\n   El precio ya tocó el SL que te sugerí (162.557). Si lo habías movido, ya se cerró sola: toca 🔒 Ya la cerré.\n\nProbabilidad desde aquí:\n🟩🟩🟩🟩🟩🟩🟥🟥🟥🟥\nTP 62% · cierre por tiempo 1% · SL 38%\n\nSi llega al TP: +333 pesos\nSi toca tu SL: -74 pesos\nℹ️ La acción sigue la regla probada con 2020–2024.\n\nSL 162.301 · TP 163.405 · ⏱ 22:45",
+    "avisos": {
+      "accion": "cerrar",
+      "sugerencias": 10,
+      "sl_sug": 162.55686,
+      "aviso_txt": "🔔 USD/JPY · COMPRA · 0.03 · Gerardo\n🔒 cierra la operación",
+      "aviso_id": 114
+    },
+    "resultado": "Stop",
+    "salida": 162.30091,
+    "cerrada": "2026-12-30T05:00:00+00:00",
+    "R": -1.0,
+    "usd": -3.7
+  },
+  {
+    "pair": "USD/JPY",
+    "dir": 1,
     "entry": 162.547,
     "sl": 162.43,
     "tp": 162.7225,
